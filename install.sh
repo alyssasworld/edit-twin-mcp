@@ -50,35 +50,24 @@ if ! command -v ffmpeg >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/ffmpeg ] && [
   fi
 fi
 
-# 2. Python 3.10+ in a private virtual environment (macOS ships 3.9)
-PY=""
-for c in python3.13 python3.12 python3.11 python3.10 /opt/homebrew/bin/python3 python3; do
-  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)'; then
-    PY="$c"; break
-  fi
-done
-if [ -z "$PY" ]; then
+# 2. uv, which installs Python 3.11+ and the exact package versions in uv.lock into .venv
+UV="$(command -v uv || true)"
+[ -z "$UV" ] && [ -x "$HOME/.local/bin/uv" ] && UV="$HOME/.local/bin/uv"
+if [ -z "$UV" ]; then
   if command -v brew >/dev/null 2>&1; then
-    brew install python@3.12
-    PY="$(brew --prefix python@3.12)/bin/python3.12"
+    echo "Installing uv with Homebrew..."
+    brew install uv
+    UV="$(command -v uv)"
   else
-    echo "!! Python 3.10 or newer is needed. Install Homebrew (https://brew.sh), then: brew install python"
+    echo "!! uv not found. Install Homebrew (https://brew.sh), then run: brew install uv"
     exit 1
   fi
 fi
-echo "Using $($PY --version)"
-"$PY" -m venv .venv
-.venv/bin/pip install --quiet --upgrade pip
-if [ "$ENGINE" = "whisper" ]; then
-  EXTRAS="transcribe"
-else
-  EXTRAS="transcribe,parakeet"   # parakeet installs nothing on Intel Macs
-fi
-.venv/bin/pip install --quiet -e ".[$EXTRAS]"
-if [ "$ENGINE" = "whisper" ] && .venv/bin/python -c "import parakeet_mlx" >/dev/null 2>&1; then
-  .venv/bin/pip uninstall --quiet -y parakeet-mlx   # left over from an earlier install
-  echo "Removed Parakeet (--engine whisper)."
-fi
+EXTRAS="--extra transcribe"
+[ "$ENGINE" != "whisper" ] && EXTRAS="$EXTRAS --extra parakeet"   # parakeet installs nothing on Intel Macs
+# sync is exact: it also removes Parakeet left over from an earlier install when --engine whisper
+"$UV" sync --quiet --locked --no-dev $EXTRAS
+echo "Using $(.venv/bin/python --version)"
 echo "Installed into $HERE/.venv"
 if [ "$APPLE_SILICON" = 1 ]; then echo "Mac: Apple Silicon"; else echo "Mac: Intel"; fi
 # the same choice the server will make, including a saved choice in style.json

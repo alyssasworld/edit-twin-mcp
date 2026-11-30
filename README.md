@@ -56,7 +56,7 @@ Your style (including caption styles and fonts) lives on your Mac in `~/Movies/E
 You need:
 - a Mac with **Final Cut Pro** (developed on 11.2; FCPXML 1.11 or newer). Apple Silicon is recommended; Intel Macs work but transcribe more slowly,
 - **[Claude Code](https://claude.com/claude-code)** (needs a Claude subscription or API key),
-- **[Homebrew](https://brew.sh)**, which the installer uses to get ffmpeg and Python 3.10+ if they're missing,
+- **[Homebrew](https://brew.sh)**, which the installer uses to get ffmpeg and [uv](https://docs.astral.sh/uv/) if they're missing,
 - **git** (macOS offers to install it the first time you run `git`),
 - about **3 GB of free disk space** (Python packages plus the speech model).
 
@@ -69,7 +69,7 @@ cd edit-twin-mcp
 ```
 
 The installer:
-- installs **ffmpeg** and **Python 3.12** with Homebrew, only if they're missing,
+- installs **ffmpeg** and **uv** with Homebrew, only if they're missing; uv fetches Python 3.11+ if you don't have it,
 - sets everything up in a private folder (`.venv` inside the cloned folder), so it won't touch your other Python stuff,
 - installs the Python packages there: the MCP SDK, plus the speech-to-text engines for your Mac (Apple Silicon: `parakeet-mlx` and `mlx-whisper`; Intel: `faster-whisper`) and their dependencies (on Apple Silicon these include PyTorch, NumPy and SciPy, roughly 1 GB),
 - prints which speech-to-text engine it will use and why, e.g. `Speech-to-text: parakeet (auto: Apple Silicon with Parakeet installed)`,
@@ -219,7 +219,7 @@ Delete `~/Movies/Edit Twin` too if you don't want to keep your style and exports
 ## Development
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e '.[transcribe,parakeet]' pytest
+uv sync --extra transcribe --extra parakeet   # Python, the locked packages and pytest
 .venv/bin/pytest -q tests     # self-contained: generates its own footage, no Final Cut Pro needed
 ```
 
