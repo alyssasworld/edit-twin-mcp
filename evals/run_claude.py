@@ -13,12 +13,17 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from .cases import CASES, Case
 from .checks import check_captions, check_edit
 from .fixtures import env_for, make_reel, make_vlog
 
 PREFIX = "mcp__edit-twin__"
+# never let a local run drive the author's real Final Cut Pro (osascript); a wildcard deny isn't guaranteed, so list them
+FCP_TOOLS = [PREFIX + n for n in ("fcp_status", "fcp_launch", "fcp_library_overview", "fcp_export_project",
+                                  "fcp_import_xml", "fcp_menu", "fcp_shortcut", "fcp_go_to", "fcp_screenshot")]
+BUDGET_NOTE = "not run: time budget used up"
 CUTS = ("cut_ranges", "remove_silences", "keep_ranges", "send_to_final_cut")
 
 
@@ -87,11 +92,12 @@ def grade(case: Case, fx, turn1: list[dict], all_calls: list[dict]) -> list[str]
 def _converse(args: list[str], prompts: list[str], cwd: str, timeout: int) -> tuple[list[str], str | None]:
     """One claude process for the whole case (one MCP server, like a real conversation): send each prompt as a
     stream-json user message and read until that turn's result event. Returns (stdout of each turn, failure or None)."""
+    err = tempfile.TemporaryFile(mode="w+")  # a file, not a pipe: nothing to drain, no deadlock
     try:
         p = subprocess.Popen(["claude", "-p", "--input-format", "stream-json", *args], cwd=cwd, text=True,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
     except OSError as e:
+        err.close()
         return [], f"could not run claude: {e}"
     timed_out = []
     def kill_group() -> None:  # claude's MCP server (`uv run ...`) must not outlive the case
@@ -133,14 +139,27 @@ def _converse(args: list[str], prompts: list[str], cwd: str, timeout: int) -> tu
         timer.cancel()
         kill_group()
         p.wait()
+    err.seek(0)
+    tail = err.read()[-500:].strip()
+    err.close()
+    for t in turns:
+        for ln in t.splitlines():
+            try:
+                ev = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result" and ev.get("is_error"):
+                return turns, f"claude returned an error result ({ev.get('subtype')}): {str(ev.get('result'))[:300]}"
+    note = f"; stderr: {tail}" if tail else ""
     if timed_out:
-        return turns, f"timed out after {timeout} s"
+        return turns, f"timed out after {timeout} s{note}"
     if len(turns) < len(prompts) or not turns[-1].count('"type":"result"') + turns[-1].count('"type": "result"'):
-        return turns, f"claude exited with code {p.returncode} before finishing"
+        return turns, f"claude exited with code {p.returncode} before finishing{note}"
     return turns, None
 
 
-def _attempt(case: Case, model: str, repo: str, timeout: int) -> list[str]:
+def _attempt(case: Case, model: str, repo: str, timeout: int) -> tuple[list[str], bool]:
+    """Returns (failure reasons, infrastructure failure: claude failed before making any tool call)."""
     tmp = tempfile.mkdtemp(prefix="evalb-")
     try:
         fx = (make_reel if case.fixture == "reel" else make_vlog)(os.path.join(tmp, "fx"))
@@ -162,25 +181,33 @@ def _attempt(case: Case, model: str, repo: str, timeout: int) -> list[str]:
             json.dump({"mcpServers": {"edit-twin": {"command": "uv", "args": ["run", "--project", repo, "edit-twin-mcp"],
                                                     "env": env}}}, fh)
         flags = ["--output-format", "stream-json", "--verbose", "--mcp-config", cfg, "--strict-mcp-config",
-                 "--allowedTools", "mcp__edit-twin__*", "--model", model]
+                 "--allowedTools", "mcp__edit-twin__*", "Skill", "--disallowedTools", *FCP_TOOLS,
+                 "--setting-sources", "project", "--model", model]
         prompts = [case.prompt.format(project=fx.project)] + (["Looks good, go ahead."] if case.approve else [])
         turns, fail = _converse(flags, prompts, tmp, timeout)
         calls = [tool_calls(t) for t in turns]
         turn1 = calls[0] if calls else []
-        return ([fail] if fail else []) + grade(case, fx, turn1, [c for t in calls for c in t])
+        all_calls = [c for t in calls for c in t]
+        return ([fail] if fail else []) + grade(case, fx, turn1, all_calls), bool(fail) and not all_calls
     except Exception as e:  # a broken run is a failed case, not a crashed suite
-        return [f"runner error: {type(e).__name__}: {e}"]
+        return [f"runner error: {type(e).__name__}: {e}"], False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def run_case(case: Case, model: str, repo: str, timeout: int = 600, retry: bool = True) -> dict:
-    reasons = _attempt(case, model, repo, timeout)
+def run_case(case: Case, model: str, repo: str, timeout: int = 600, retry: bool = True,
+             deadline: float | None = None) -> dict:
+    def left() -> float:
+        return float("inf") if deadline is None else deadline - time.monotonic()
+
+    if left() <= 0:
+        return {"id": case.id, "passed": False, "flaky": False, "infra": False, "reasons": [BUDGET_NOTE]}
+    reasons, infra = _attempt(case, model, repo, int(min(timeout, left())))
     if not reasons:
-        return {"id": case.id, "passed": True, "flaky": False, "reasons": []}
-    if retry and not _attempt(case, model, repo, timeout):
-        return {"id": case.id, "passed": True, "flaky": True, "reasons": reasons}
-    return {"id": case.id, "passed": False, "flaky": False, "reasons": reasons}
+        return {"id": case.id, "passed": True, "flaky": False, "infra": False, "reasons": []}
+    if retry and not infra and left() > 0 and not _attempt(case, model, repo, int(min(timeout, left())))[0]:
+        return {"id": case.id, "passed": True, "flaky": True, "infra": False, "reasons": reasons}
+    return {"id": case.id, "passed": False, "flaky": False, "infra": infra, "reasons": reasons}
 
 
 def main() -> None:
@@ -189,13 +216,19 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--case")
     ap.add_argument("--no-retry", action="store_true", help="skip the one retry (local debugging)")
+    ap.add_argument("--budget-seconds", type=int, default=50 * 60, help="stop starting cases/retries after this")
     a = ap.parse_args()
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     cases = [c for c in CASES if not a.case or c.id == a.case]
-    res = {"model": a.model, "cases": [run_case(c, a.model, repo, retry=not a.no_retry) for c in cases]}
+    deadline = time.monotonic() + a.budget_seconds
+    res = {"model": a.model, "cases": [run_case(c, a.model, repo, retry=not a.no_retry, deadline=deadline)
+                                       for c in cases]}
     with open(a.out, "w") as fh:
         json.dump(res, fh, indent=2)
     print(json.dumps(res, indent=2))
+    if res["cases"] and all(c.get("infra") for c in res["cases"]):
+        sys.exit("runner error: every case failed before any tool call (auth, usage limit or CLI flags?); "
+                 "the score would be meaningless. First reason: " + res["cases"][0]["reasons"][0])
 
 
 if __name__ == "__main__":

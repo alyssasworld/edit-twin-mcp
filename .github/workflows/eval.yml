@@ -40,8 +40,11 @@ jobs:
             echo "Skipping: CLAUDE_CODE_OAUTH_TOKEN is not available (fork PR or secret not set)."
             exit 0
           fi
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            changed=$(git diff --name-only "$BASE...HEAD")  # on its own line so a git failure aborts the step
+          fi
           if [ "$EVENT" = "workflow_dispatch" ] ||
-             git diff --name-only "$BASE...HEAD" | grep -Eq '^(skills/|src/edit_twin_mcp/server\.py$|uv\.lock$|pyproject\.toml$|evals/)'; then
+             grep -Eq '^(skills/|src/edit_twin_mcp/server\.py$|uv\.lock$|pyproject\.toml$|evals/)' <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Skipping: no skill, tool description, dependency or eval changes."
@@ -62,7 +65,7 @@ jobs:
 
       - name: Install Claude Code
         if: steps.decide.outputs.run == 'true'
-        run: npm install -g @anthropic-ai/claude-code
+        run: npm install -g @anthropic-ai/claude-code@2.1.332
 
       - name: Install Edit Twin
         if: steps.decide.outputs.run == 'true'
@@ -91,6 +94,8 @@ jobs:
 
       - name: Fail below threshold
         if: steps.decide.outputs.run == 'true' && steps.score.outputs.passed != 'true'
+        env:
+          SCORE: ${{ steps.score.outputs.score }}
         run: |
-          echo "Eval gate failed (score ${{ steps.score.outputs.score }}%)."
+          echo "Eval gate failed (score ${SCORE}%)."
           exit 1

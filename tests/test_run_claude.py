@@ -74,3 +74,51 @@ def test_converse_splits_turns_on_result_events(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     turns, fail = run_claude._converse([], ["a", "b"], str(tmp_path), 20)
     assert fail is None and len(turns) == 2 and all('"result"' in t for t in turns)
+
+
+def _fake_claude(tmp_path, monkeypatch, script):
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\n" + script)
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_converse_reports_stderr_tail_on_exit(monkeypatch, tmp_path):
+    _fake_claude(tmp_path, monkeypatch, "echo 'Invalid API key' >&2; exit 1\n")
+    turns, fail = run_claude._converse([], ["a"], str(tmp_path), 20)
+    assert "exited with code 1" in fail and "Invalid API key" in fail
+
+
+def test_converse_reports_error_result(monkeypatch, tmp_path):
+    _fake_claude(tmp_path, monkeypatch, "read l; echo '{\"type\":\"result\",\"is_error\":true,"
+                 "\"subtype\":\"error_during_execution\",\"result\":\"usage limit reached\"}'\n")
+    turns, fail = run_claude._converse([], ["a"], str(tmp_path), 20)
+    assert "error_during_execution" in fail and "usage limit reached" in fail
+
+
+def _fx(monkeypatch):
+    monkeypatch.setattr(run_claude, "make_reel", lambda root: type("F", (), {"project": "p", "work_dir": "w", "transcript": "t"})())
+
+
+def test_infra_failure_exits_nonzero(monkeypatch, tmp_path):
+    _fx(monkeypatch)
+    monkeypatch.setattr(run_claude, "_converse", lambda *a: ([], "claude returned an error result (x): bad auth"))
+    out = tmp_path / "r.json"
+    monkeypatch.setattr(sys, "argv", ["run_claude", "--model", "m", "--out", str(out), "--case", "reel-rough-cut"])
+    try:
+        run_claude.main()
+        raise AssertionError("expected SystemExit")
+    except SystemExit as e:
+        assert "runner error" in str(e.code) and "bad auth" in str(e.code)
+    assert json.loads(out.read_text())["cases"][0]["infra"] is True
+
+
+def test_budget_exhausted_skips_cases_but_writes_results(monkeypatch, tmp_path):
+    called = []
+    monkeypatch.setattr(run_claude, "_converse", lambda *a: called.append(1))
+    out = tmp_path / "r.json"
+    monkeypatch.setattr(sys, "argv", ["run_claude", "--model", "m", "--out", str(out), "--budget-seconds", "0"])
+    run_claude.main()
+    cases = json.loads(out.read_text())["cases"]
+    assert not called and len(cases) == len(CASES)
+    assert all(not c["passed"] and c["reasons"] == ["not run: time budget used up"] for c in cases)
