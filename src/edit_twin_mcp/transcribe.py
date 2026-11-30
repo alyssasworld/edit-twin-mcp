@@ -228,7 +228,9 @@ def transcribe_file(path: str, cache_dir: str, language: str | None = None,
     stub = os.environ.get("EDIT_TWIN_STUB_TRANSCRIPT")  # test/eval only: canned transcript, no model
     if stub:
         with open(stub) as fh:
-            return {**json.load(fh), "engine_choice": "stub (EDIT_TWIN_STUB_TRANSCRIPT)"}
+            canned = json.load(fh)
+        if os.path.abspath(canned.get("file", "")) == os.path.abspath(path):  # other files transcribe normally
+            return {**canned, "engine_choice": "stub (EDIT_TWIN_STUB_TRANSCRIPT)"}
     os.makedirs(cache_dir, exist_ok=True)
     engine, why = choose_engine(engine, saved_engine, language)
     if engine == "parakeet":

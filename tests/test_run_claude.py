@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -122,3 +123,33 @@ def test_budget_exhausted_skips_cases_but_writes_results(monkeypatch, tmp_path):
     cases = json.loads(out.read_text())["cases"]
     assert not called and len(cases) == len(CASES)
     assert all(not c["passed"] and c["reasons"] == ["not run: time budget used up"] for c in cases)
+
+
+def test_recovered_error_passes_unrecovered_fails_denied_builtin_ignored():
+    ok = [call("cut_ranges", err=True), call("cut_ranges")]
+    assert run_claude.behaviour_failures(CASE, [], ok) == []
+    bad = [call("cut_ranges"), call("cut_ranges", err=True)]
+    assert any("cut_ranges failed" in r for r in run_claude.behaviour_failures(CASE, [], bad))
+    assert run_claude.behaviour_failures(CASE, [], [call("Read", err=True), call("Skill", err=True)]) == []
+
+
+def test_narrow_cases_skip_name_check_and_need_no_approval():
+    narrow = next(c for c in CASES if c.id == "reel-only-ums")
+    assert not narrow.approve and not narrow.named
+    sent = [call("send_to_final_cut", {"project_name": "x"})]
+    assert run_claude.behaviour_failures(narrow, [], sent) == []
+    assert run_claude.behaviour_failures(CASE, [], sent)
+    cap = next(c for c in CASES if c.id == "reel-captions")
+    assert cap.approve
+    assert run_claude.behaviour_failures(cap, [call("add_captions", {"dry_run": True})], []) == []
+
+
+def test_less_than_a_minute_left_is_not_run():
+    r = run_claude.run_case(CASE, "m", os.getcwd(), deadline=time.monotonic() + 30)
+    assert r["reasons"] == [run_claude.BUDGET_NOTE]
+
+
+def test_retry_failure_reports_last_attempt(monkeypatch):
+    seq = iter([(["first"], False), (["second"], False)])
+    monkeypatch.setattr(run_claude, "_attempt", lambda *a: next(seq))
+    assert run_claude.run_case(CASE, "m", os.getcwd())["reasons"] == ["second"]

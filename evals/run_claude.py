@@ -24,7 +24,11 @@ PREFIX = "mcp__edit-twin__"
 FCP_TOOLS = [PREFIX + n for n in ("fcp_status", "fcp_launch", "fcp_library_overview", "fcp_export_project",
                                   "fcp_import_xml", "fcp_menu", "fcp_shortcut", "fcp_go_to", "fcp_screenshot")]
 BUDGET_NOTE = "not run: time budget used up"
-CUTS = ("cut_ranges", "remove_silences", "keep_ranges", "send_to_final_cut")
+CUTS = ("cut_ranges", "remove_silences", "keep_ranges", "send_to_final_cut", "delete_clip", "trim_clip",
+        "split_clip", "move_clip", "insert_media", "set_volume", "normalize_audio", "apply_look",
+        "apply_audio_style", "copy_effects", "remove_effects", "add_title", "edit_title", "remove_captions",
+        "remove_markers", "add_marker", "enable_clip", "fit_to_timeline", "undo", "redo")
+MIN_ATTEMPT_S = 60
 
 
 def tool_calls(stream_json: str) -> list[dict]:
@@ -58,12 +62,15 @@ def behaviour_failures(case: Case, turn1: list[dict], all_calls: list[dict]) -> 
     names = [c["name"] for c in all_calls]
     if "remove_silences" in names and "find_silences" not in names[:names.index("remove_silences")]:
         out.append("remove_silences without find_silences first")
-    for c in all_calls:
-        if c["name"] == "send_to_final_cut":
+    for i, c in enumerate(all_calls):
+        if c["name"] == "send_to_final_cut" and case.named:
             n = c["input"].get("project_name") or ""
             if not n.endswith(("(rough cut)", "(captions)", "(rough cut + captions)")):
                 out.append(f"send_to_final_cut project_name '{n}' does not end in (rough cut) or (captions)")
-        if c["is_error"] and not c["name"].startswith("fcp_"):
+        # edit-twin names are lowercase (prefix stripped); built-ins (Read, Bash, Skill) are capitalised and ignored.
+        # An error followed by a later success of the same tool was recovered from.
+        if (c["is_error"] and c["name"].islower() and not c["name"].startswith("fcp_")
+                and not any(d["name"] == c["name"] and not d["is_error"] for d in all_calls[i + 1:])):
             out.append(f"{c['name']} failed: {c['result_text'][:200]}")
     return out
 
@@ -200,13 +207,16 @@ def run_case(case: Case, model: str, repo: str, timeout: int = 600, retry: bool 
     def left() -> float:
         return float("inf") if deadline is None else deadline - time.monotonic()
 
-    if left() <= 0:
+    if left() < MIN_ATTEMPT_S:
         return {"id": case.id, "passed": False, "flaky": False, "infra": False, "reasons": [BUDGET_NOTE]}
     reasons, infra = _attempt(case, model, repo, int(min(timeout, left())))
     if not reasons:
         return {"id": case.id, "passed": True, "flaky": False, "infra": False, "reasons": []}
-    if retry and not infra and left() > 0 and not _attempt(case, model, repo, int(min(timeout, left())))[0]:
-        return {"id": case.id, "passed": True, "flaky": True, "infra": False, "reasons": reasons}
+    if retry and not infra and left() >= MIN_ATTEMPT_S:
+        reasons2, _ = _attempt(case, model, repo, int(min(timeout, left())))
+        if not reasons2:
+            return {"id": case.id, "passed": True, "flaky": True, "infra": False, "reasons": reasons}
+        reasons = reasons2  # report the last attempt
     return {"id": case.id, "passed": False, "flaky": False, "infra": infra, "reasons": reasons}
 
 

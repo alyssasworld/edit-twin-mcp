@@ -44,7 +44,7 @@ jobs:
             changed=$(git diff --name-only "$BASE...HEAD")  # on its own line so a git failure aborts the step
           fi
           if [ "$EVENT" = "workflow_dispatch" ] ||
-             grep -Eq '^(skills/|src/edit_twin_mcp/server\.py$|uv\.lock$|pyproject\.toml$|evals/)' <<<"$changed"; then
+             grep -Eq '^(\.github/workflows/eval\.yml$|skills/|src/edit_twin_mcp/server\.py$|uv\.lock$|pyproject\.toml$|evals/)' <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Skipping: no skill, tool description, dependency or eval changes."
@@ -83,21 +83,27 @@ jobs:
 
       - name: Score
         id: score
-        if: steps.decide.outputs.run == 'true'
+        if: always() && steps.decide.outputs.run == 'true' && hashFiles('results.json') != ''
         continue-on-error: true
         run: uv run python -m evals.report results.json --comment comment.md
 
       - name: Comment on the PR
-        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request'
+        if: always() && steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && hashFiles('comment.md') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
         run: |
-          gh pr comment "$PR" --edit-last --body-file comment.md ||
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq '[.[] | select(.body | startswith("<!-- edit-twin-eval -->"))][0].id // empty' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md
+          else
             gh pr comment "$PR" --body-file comment.md
+          fi
 
       - name: Fail below threshold
-        if: steps.decide.outputs.run == 'true' && steps.score.outputs.passed != 'true'
+        if: always() && steps.decide.outputs.run == 'true' && steps.score.outputs.passed != 'true'
         env:
           SCORE: ${{ steps.score.outputs.score }}
         run: |

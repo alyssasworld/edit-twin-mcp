@@ -17,7 +17,7 @@ def report(results, max_failures=1):
     ok = bool(total) and len(failed) <= max_failures  # no cases = runner crashed, never pass
     score = 100 * (total - len(failed)) / total if total else 0.0
     rule = f"at most {max_failures} failed case{'' if max_failures == 1 else 's'}"
-    lines = [f"## Edit Twin eval: {score:.0f}% ({total - len(failed)}/{total} cases)", "",
+    lines = ["<!-- edit-twin-eval -->", f"## Edit Twin eval: {score:.0f}% ({total - len(failed)}/{total} cases)", "",
              f"{'✅' if ok else '❌'} Rule: {rule} ({len(failed)} failed)", ""]
     if failed:
         lines += ["| Case | Why it failed |", "| --- | --- |"]

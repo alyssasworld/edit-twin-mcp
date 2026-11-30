@@ -17,7 +17,8 @@ def results(n_fail, flaky=()):
 def test_all_pass():
     md, passed, score = report(results(0))
     assert passed and score == 100
-    assert md.splitlines()[0] == "## Edit Twin eval: 100% (8/8 cases)"
+    assert md.splitlines()[0] == "<!-- edit-twin-eval -->"
+    assert md.splitlines()[1] == "## Edit Twin eval: 100% (8/8 cases)"
     assert md.splitlines()[-1] == "Model: m1 · 8 cases"
 
 

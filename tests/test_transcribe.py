@@ -135,8 +135,25 @@ def test_stub_transcript_env_wins(tmp_path, monkeypatch):
     stub_path.write_text(json.dumps(stub))
     media = tmp_path / "x.mov"
     media.write_bytes(b"")
+    stub["file"] = str(media)
+    stub_path.write_text(json.dumps(stub))
     monkeypatch.setenv("EDIT_TWIN_STUB_TRANSCRIPT", str(stub_path))
     for kw in (dict(), dict(language="ja"), dict(prompt="Navier"), dict(engine="parakeet"),
                dict(force=True), dict(verbatim=False)):
         assert tr.transcribe_file(str(media), str(tmp_path / "c"), **kw)["segments"] == stub["segments"]
     assert not (tmp_path / "c").exists() or list((tmp_path / "c").iterdir()) == []
+
+
+def test_stub_transcript_ignored_for_other_files(tmp_path, monkeypatch):
+    import json
+    stub_path = tmp_path / "stub.json"
+    stub_path.write_text(json.dumps({"engine": "stub", "file": str(tmp_path / "a.mov"), "segments": [{"text": "stub"}]}))
+    other = tmp_path / "b.mov"
+    other.write_bytes(b"")
+    monkeypatch.setenv("EDIT_TWIN_STUB_TRANSCRIPT", str(stub_path))
+    monkeypatch.setattr(tr, "choose_engine", lambda *a: (_ for _ in ()).throw(RuntimeError("real path")))
+    try:
+        tr.transcribe_file(str(other), str(tmp_path / "c"))
+        raise AssertionError("expected the stub to be skipped")
+    except RuntimeError as e:
+        assert str(e) == "real path"
