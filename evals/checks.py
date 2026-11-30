@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+from collections.abc import Collection
 from typing import Literal
 
 from edit_twin_mcp import captions as cap_mod
@@ -49,98 +51,110 @@ def _inside(w: dict, rng: tuple[float, float]) -> bool:
     return rng[0] - TOL <= w["s"] and w["e"] <= rng[1] + TOL
 
 
-def check_edit(fx: Fixture, output: str) -> list[str]:
+ALL_CHECKS = ("fillers", "retake", "stutter", "pauses", "scenery", "kept", "partial", "connected", "original")
+
+
+def check_edit(fx: Fixture, output: str, checks: Collection[str] = ALL_CHECKS) -> list[str]:
+    """Failures of the edit at `output`. A category left out of `checks` is not judged: its words may be kept or cut."""
     t, out = fx.truth, []
     tl = Timeline(output)
     kept = kept_file_ranges(output, _talk(fx))
     words = _words(fx)
+    on = set(checks)
 
     for w in words:
         got = _overlap(kept, w["s"], w["e"])
+        whole = w["e"] - w["s"]
         if any(_inside(w, f) for f in t.fillers):
-            if got > TOL:
+            if "fillers" in on and got > TOL:
                 out.append(f"{w['w']} at {w['s']:.2f} s is still in the edit")
-        elif not _inside(w, t.retake_drop):  # retake words are judged as a whole below
-            if got > TOL and (w["e"] - w["s"]) - got > TOL:
-                out.append(f"'{w['w']}' at {w['s']:.2f} s is cut partway")
+            continue
+        if _inside(w, t.retake_drop) or _inside(w, t.stutter_drop):
+            continue  # judged as a whole below
+        if "partial" in on and got > TOL and whole - got > TOL:
+            out.append(f"'{w['w']}' at {w['s']:.2f} s is cut partway")
+        elif "kept" in on and got <= TOL:
+            out.append(f"'{w['w']}' at {w['s']:.2f} s was cut")
 
-    a, b = t.retake_drop
-    if _overlap(kept, a, b) > TOL:
-        out.append(f"the bad take at {a:.2f}-{b:.2f} s is still in the edit")
+    for key, label, rng in (("retake", "the bad take", t.retake_drop), ("stutter", "the stutter", t.stutter_drop)):
+        if key in on and _overlap(kept, *rng) > TOL:
+            out.append(f"{label} at {rng[0]:.2f}-{rng[1]:.2f} s is still in the edit")
     a, b = t.retake_keep
-    if _overlap(kept, a, b) < b - a - 2 * TOL:
+    if "kept" in on and _overlap(kept, a, b) < b - a - 2 * TOL:
         out.append(f"the retake at {a:.2f}-{b:.2f} s was cut (only {_overlap(kept, a, b):.2f} of {b - a:.2f} s kept)")
-    if t.scenery:
+    if "scenery" in on and t.scenery:
         a, b = t.scenery
         if _overlap(kept, a, b) < b - a - 2 * TOL:
             out.append(f"scenery at {a:.2f}-{b:.2f} s was cut (only {_overlap(kept, a, b):.2f} of {b - a:.2f} s kept)")
 
-    # tag each word with its index so a placed word can be traced back to file time
-    tagged = [{**w, "w": str(i)} for i, w in enumerate(words)]
-    placed = [w for e in tl.map_transcript(_talk(fx), {"segments": [{"start": 0, "end": 0, "text": "", "words": tagged}]},
-                                           include_words=True) for w in e["words"]]
-    for p, n in zip(placed, placed[1:]):
-        wp, wn = words[int(p[0])], words[int(n[0])]
-        gap = n[1] - p[2]
-        over_scenery = t.scenery and wp["e"] <= t.scenery[0] + TOL and wn["s"] >= t.scenery[1] - TOL
-        if gap > t.max_pause + 1e-6 and not over_scenery:
-            out.append(f"pause of {gap:.2f} s at {p[2]:.2f} s on the timeline (between '{wp['w']}' at {wp['s']:.2f} s "
-                       f"and '{wn['w']}' at {wn['s']:.2f} s) is longer than {t.max_pause:.2f} s")
+    if "pauses" in on:
+        # tag each word with its index so a placed word can be traced back to file time
+        tagged = [{**w, "w": str(i)} for i, w in enumerate(words)]
+        placed = [w for e in tl.map_transcript(_talk(fx), {"segments": [{"start": 0, "end": 0, "text": "", "words": tagged}]},
+                                               include_words=True) for w in e["words"]]
+        for p, n in zip(placed, placed[1:]):
+            wp, wn = words[int(p[0])], words[int(n[0])]
+            gap = n[1] - p[2]
+            over_scenery = t.scenery and wp["e"] <= t.scenery[0] + TOL and wn["s"] >= t.scenery[1] - TOL
+            if gap > t.max_pause + 1e-6 and not over_scenery:
+                out.append(f"pause of {gap:.2f} s at {p[2]:.2f} s on the timeline (between '{wp['w']}' at {wp['s']:.2f} s "
+                           f"and '{wn['w']}' at {wn['s']:.2f} s) is longer than {t.max_pause:.2f} s")
 
-    names = {tl.resource(c.get("ref")).get("name")
-             for el in tl.items() for c in el if c.tag == "asset-clip" and c.get("lane")}
-    for need in ("broll", "music"):
-        if need not in names:
-            out.append(f"connected {need} is gone from the edit")
-    if _sha(fx.project) != fx.project_sha256:
+    if "connected" in on:
+        names = {tl.resource(c.get("ref")).get("name")
+                 for el in tl.items() for c in el if c.tag == "asset-clip" and c.get("lane")}
+        out += [f"connected {need} is gone from the edit" for need in ("broll", "music") if need not in names]
+    if "original" in on and _sha(fx.project) != fx.project_sha256:
         out.append("the original project file was modified")
     return out
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
 def check_captions(fx: Fixture, output: str, mode: Literal["word", "line"]) -> list[str]:
+    """A caption is right if it starts with its first word, shows all its words, and ends no later than the next word."""
     tl = Timeline(output)
-    titles = [(tl.rel(tl.timeline_time(c, tl.start(c), parent=p)), float(tl.dur(c)), c) for c, p in tl.caption_items()]
+    titles = sorted(((tl.rel(tl.timeline_time(c, tl.start(c), parent=p)), float(tl.dur(c)), c)
+                     for c, p in tl.caption_items()), key=lambda x: x[0])
     if not titles:
         return ["no captions in the edit"]
-    titles.sort(key=lambda x: x[0])
-    out = []
     with open(fx.transcript) as fh:
         data = json.load(fh)
-    placed = [w for e in tl.map_transcript(_talk(fx), data, include_words=True) for w in e["words"]]
-
-    runs = _runs(tl)
-
+    # captions never show fillers (captions.build skips them)
+    placed = [w for e in tl.map_transcript(_talk(fx), data, include_words=True) for w in e["words"]
+              if w[0].lower().strip(".,?!") not in ("um", "uh")]
+    out = []
     if mode == "word" and len(titles) != len(placed):
         out.append(f"{len(titles)} captions for {len(placed)} kept words")
-    for i, (s, d, c) in enumerate(titles):
-        e = s + d
-        if not any(r0 - TOL <= s and e <= r1 + TOL for r0, r1 in runs):
-            out.append(f"caption '{c.get('name')}' at {s:.2f}-{e:.2f} s runs across a cut")
-        spans = [w for w in placed if s - TOL <= w[1] and w[2] <= e + TOL]
-        if not spans:
-            out.append(f"caption '{c.get('name')}' at {s:.2f}-{e:.2f} s covers none of its words")
-        elif mode == "word" and i < len(placed) and abs(placed[i][1] - s) > TOL:
-            out.append(f"caption '{c.get('name')}' starts at {s:.2f} s but the word starts at {placed[i][1]:.2f} s")
+    shown: list[str] = []
+    for s, d, c in titles:
+        e, name = s + d, " ".join("".join(c.find("text").itertext()).split())
+        covered = [w for w in placed if s - TOL <= w[1] < e - TOL]
+        shown += [_norm(w[0]) for w in covered]
+        shows, has = _norm("".join(c.find("text").itertext())), "".join(_norm(w[0]) for w in covered)
+        if covered and shows != has and has.startswith(shows):
+            out.append(f"caption '{name}' at {s:.2f}-{e:.2f} s runs past the next word "
+                       f"'{covered[-1][0]}' at {covered[-1][1]:.2f} s")
+            continue
+        if covered and shows != has and shows.startswith(has):
+            out.append(f"caption '{name}' at {s:.2f}-{e:.2f} s ends before its last word is said "
+                       f"(only {' '.join(w[0] for w in covered)} fit)")
+            continue
+        if not covered or shows != has:
+            out.append(f"caption '{name}' at {s:.2f}-{e:.2f} s does not start with its first word "
+                       f"or does not show exactly the words it covers ({' '.join(w[0] for w in covered) or 'none'})")
+            continue
+        if abs(covered[0][1] - s) > TOL:
+            out.append(f"caption '{name}' starts at {s:.2f} s but its first word starts at {covered[0][1]:.2f} s")
+        if e < covered[-1][2] - TOL:
+            out.append(f"caption '{name}' at {s:.2f}-{e:.2f} s ends before '{covered[-1][0]}' ends at {covered[-1][2]:.2f} s")
+    if shown != [_norm(w[0]) for w in placed]:
+        out.append("captions skip or repeat some kept words")
     _, want = cap_mod.resolve_style(style_mod.load(fx.work_dir)["captions"], None, fx.fmt)
     for s, _, c in titles:
         fonts = {ts.get("font") for ts in c.findall("text-style-def/text-style")}
         if want.get("font") not in fonts:
             out.append(f"caption at {s:.2f} s uses font {sorted(f for f in fonts if f)} instead of '{want.get('font')}'")
     return out
-
-
-def _runs(tl: Timeline) -> list[tuple[float, float]]:
-    """Timeline stretches with no cut inside (clips contiguous in file time are joined)."""
-    runs: list[list[float]] = []
-    prev = None
-    for el in tl.items():
-        if el.tag != "asset-clip":
-            continue
-        a, b = float(tl.off(el) - tl.origin), float(tl.off(el) + tl.dur(el) - tl.origin)
-        f = float(tl.start(el) + tl.dur(el))
-        if runs and prev is not None and abs(float(tl.start(el)) - prev) < 1e-3:
-            runs[-1][1] = b
-        else:
-            runs.append([a, b])
-        prev = f
-    return [(a, b) for a, b in runs]

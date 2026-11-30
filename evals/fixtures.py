@@ -26,6 +26,7 @@ class Truth:
     scenery: tuple[float, float] | None
     max_pause: float  # saved min_silence for this format + 0.05 tolerance
     pauses: list[tuple[float, float]] = field(default_factory=list)  # silent stretches in the audio
+    stutter_drop: tuple[float, float] = (0.0, 0.0)  # the first "to new" of the stutter
 
 
 @dataclass
@@ -49,7 +50,7 @@ _TAKES = [
     (19.2, 23.0, "Follow um for part two"),
     (23.2, 27.9, "and thanks for watching this one"),
 ]
-_PAUSES = [(3.0, 4.2), (8.0, 9.2), (13.6, 14.8)]
+_PAUSE_AFTER = [0, 1, 2]  # indexes of the takes followed by a long silence
 _VLOG_TAKES = [
     (0.1, 3.3, "So the main idea is kind of"),
     (4.7, 8.7, "So the main idea is pretty simple"),
@@ -61,7 +62,7 @@ _VLOG_TAKES = [
     (46.2, 55.0, "then you tell it what to cut and it does the rest"),
     (55.2, 59.9, "thanks for watching and see you tomorrow"),
 ]
-_VLOG_PAUSES = [(3.4, 4.6), (8.8, 10.0), (26.1, 27.3)]
+_VLOG_PAUSE_AFTER = [0, 1, 3]
 _SCENERY = (15.1, 21.1)
 _LONG_SILENCE = {"threshold_db": -32.0, "min_silence": 0.6, "keep_after_speech": 0.15, "keep_before_speech": 0.2}
 
@@ -116,7 +117,7 @@ _PROJECT = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def _make(root: str, name: str, project_name: str, w: int, h: int, dur: int, takes: list, pauses: list,
+def _make(root: str, name: str, project_name: str, w: int, h: int, dur: int, takes: list, pause_after: list,
           scenery: tuple | None, fmt: str, caption: dict, silence_long: dict | None, min_silence: float,
           broll_at: int) -> Fixture:
     base = os.path.abspath(os.path.join(root, name))
@@ -124,9 +125,12 @@ def _make(root: str, name: str, project_name: str, w: int, h: int, dur: int, tak
     os.makedirs(media_dir, exist_ok=True)
     os.makedirs(work, exist_ok=True)
 
-    # speech = a tone, muted in pauses; scenery = a quieter tone (ambience, above the -32 dB pause threshold)
-    mute = "+".join(f"between(t,{a},{b})" for a, b in pauses)
-    gain = f"if({mute},0,1)" if not scenery else f"if({mute},0,if(between(t,{scenery[0]},{scenery[1]}),0.3,1))"
+    segs = [_seg(*t) for t in takes]
+    # speech = a tone from each take's first word start to its last word end, silent elsewhere;
+    # scenery = a quieter tone (ambience, above the -32 dB pause threshold)
+    talking = "+".join(f"between(t,{s['words'][0]['s']},{s['words'][-1]['e']})" for s in segs)
+    gain = f"if({talking},1,0)" if not scenery else f"if({talking},1,if(between(t,{scenery[0]},{scenery[1]}),0.3,0))"
+    pauses = [(segs[i]["words"][-1]["e"], segs[i + 1]["words"][0]["s"]) for i in pause_after]
     talk = os.path.join(media_dir, "talk.mov")
     _ffmpeg("-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r=25:d={dur}", "-f", "lavfi", "-i", f"sine=f=330:r=48000:d={dur}",
             "-af", f"volume='{gain}':eval=frame,aformat=channel_layouts=stereo",
@@ -143,7 +147,6 @@ def _make(root: str, name: str, project_name: str, w: int, h: int, dur: int, tak
     with open(os.path.join(project, "Info.fcpxml"), "w") as fh:
         fh.write(xml)
 
-    segs = [_seg(*t) for t in takes]
     transcript = os.path.join(base, "transcript.json")
     with open(transcript, "w") as fh:
         json.dump({"engine": "stub", "file": talk, "segments": segs}, fh)
@@ -155,9 +158,11 @@ def _make(root: str, name: str, project_name: str, w: int, h: int, dur: int, tak
     st["captions"]["default"][fmt] = cname
     style.save(work, st)
 
+    stutter = [w for w in segs[2]["words"] if w["w"] in ("to", "new")][:2]
     truth = Truth(fillers=_word_ranges(segs, {"um", "uh"}),
                   retake_drop=(segs[0]["start"], segs[0]["end"]), retake_keep=(segs[1]["start"], segs[1]["end"]),
-                  scenery=scenery, max_pause=round(min_silence + 0.05, 2), pauses=list(pauses))
+                  scenery=scenery, max_pause=round(min_silence + 0.05, 2), pauses=pauses,
+                  stutter_drop=(stutter[0]["s"], stutter[1]["e"]))
     with open(os.path.join(project, "Info.fcpxml"), "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
     return Fixture(name, project, media_dir, transcript, work, truth, fmt, sha)  # type: ignore[arg-type]
@@ -166,7 +171,7 @@ def _make(root: str, name: str, project_name: str, w: int, h: int, dur: int, tak
 def make_reel(root: str) -> Fixture:
     cap = {"mode": "word", **CAPTION_FONT, "face": "Bold", "size_ratio": 0.0641, "color": "#ffffff",
            "position": "upper", "case": "as_spoken", "punctuation": "strip", "max_words": 1}
-    return _make(root, "reel", "My reel", 1080, 1920, 28, _TAKES, _PAUSES, None, "short", cap,
+    return _make(root, "reel", "My reel", 1080, 1920, 28, _TAKES, _PAUSE_AFTER, None, "short", cap,
                  silence_long=_LONG_SILENCE, min_silence=style.DEFAULT_STYLE["silence"]["min_silence"], broll_at=10)
 
 
@@ -174,7 +179,7 @@ def make_vlog(root: str) -> Fixture:
     cap = {"mode": "line", **CAPTION_FONT, "face": "Medium", "size_ratio": 0.045, "color": "#ffffff",
            "position": "bottom", "case": "as_spoken", "punctuation": "keep", "max_lines": 1, "max_width": 0.8,
            "max_chars": 42, "shadow": True}
-    return _make(root, "vlog", "Day 1 vlog", 1920, 1080, 60, _VLOG_TAKES, _VLOG_PAUSES, _SCENERY, "long", cap,
+    return _make(root, "vlog", "Day 1 vlog", 1920, 1080, 60, _VLOG_TAKES, _VLOG_PAUSE_AFTER, _SCENERY, "long", cap,
                  silence_long=_LONG_SILENCE, min_silence=_LONG_SILENCE["min_silence"], broll_at=30)
 
 
