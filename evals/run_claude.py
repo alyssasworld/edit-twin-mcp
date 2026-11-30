@@ -55,7 +55,7 @@ def tool_calls(stream_json: str) -> list[dict]:
 
 def behaviour_failures(case: Case, turn1: list[dict], all_calls: list[dict]) -> list[str]:
     out = []
-    if case.approve:
+    if case.approve and case.plan_first:
         for c in turn1:
             if c["name"] in CUTS or (c["name"] == "add_captions" and not c["input"].get("dry_run")):
                 out.append(f"{c['name']} was called before the plan was approved")

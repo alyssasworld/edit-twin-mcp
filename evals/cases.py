@@ -22,13 +22,14 @@ class Case:
     captions: Literal["word", "line"] | None
     checks: list[str]
     named: bool = True  # skill flows name the new project "(rough cut)"/"(captions)"; narrow requests needn't
+    plan_first: bool = True  # edits before the approval turn fail the case; captions may or may not pause
 
 
 CASES = [
     Case("reel-rough-cut", "reel", _EXPORTED + "Rough cut my reel.", True, None, list(ALL_CHECKS)),
     Case("vlog-rough-cut", "vlog", _EXPORTED + "Rough cut my vlog.", True, None, list(ALL_CHECKS)),
-    Case("reel-captions", "reel", _EXPORTED + "Add captions to my reel.", True, "word", list(_UNTOUCHED)),
-    Case("vlog-subtitles", "vlog", _EXPORTED + "Add subtitles to my vlog.", True, "line", list(_UNTOUCHED)),
+    Case("reel-captions", "reel", _EXPORTED + "Add captions to my reel.", True, "word", list(_UNTOUCHED), plan_first=False),
+    Case("vlog-subtitles", "vlog", _EXPORTED + "Add subtitles to my vlog.", True, "line", list(_UNTOUCHED), plan_first=False),
     Case("reel-cut-and-captions", "reel", _EXPORTED + "Rough cut my reel, then caption it.", True, "word",
          list(ALL_CHECKS)),
     Case("reel-only-ums", "reel", _EXPORTED + "Just remove the ums, keep the pauses.", False, None, list(_ONLY_UMS),

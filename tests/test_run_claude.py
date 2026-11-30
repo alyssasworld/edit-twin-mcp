@@ -154,3 +154,9 @@ def test_retry_failure_reports_last_attempt(monkeypatch):
     seq = iter([(["first"], False), (["second"], False)])
     monkeypatch.setattr(run_claude, "_attempt", lambda *a: next(seq))
     assert run_claude.run_case(CASE, "m", os.getcwd())["reasons"] == ["second"]
+
+
+def test_captions_may_add_before_approval():
+    case = next(c for c in CASES if c.id == "reel-captions")
+    early = [call("add_captions")]
+    assert not any("before the plan" in f for f in run_claude.behaviour_failures(case, early, early))
