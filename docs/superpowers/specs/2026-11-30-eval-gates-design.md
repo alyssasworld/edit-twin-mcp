@@ -64,6 +64,9 @@ A PR that makes edits worse should fail, with a readable reason on the PR.
   costs money per run and varies run to run.
 - **C. Both, layered.** A on every PR, B only when descriptions, skills or dependencies
   change. **Chosen by the author.** A is built first; B reuses its fixtures and graders.
+- **`claude plugin eval` for B** (considered, left out by the author): would replace the
+  runner and report, but needs edit-twin packaged as a Claude Code plugin, has no
+  code-based graders or scripted second message, and Pro-token auth in CI is undocumented.
 
 ## Design
 
