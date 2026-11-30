@@ -17,7 +17,7 @@ def results(n_fail, flaky=()):
 def test_all_pass():
     md, passed, score = report(results(0))
     assert passed and score == 100
-    assert md.splitlines()[0] == "Edit Twin eval: 100% (8/8 cases)"
+    assert md.splitlines()[0] == "## Edit Twin eval: 100% (8/8 cases)"
     assert md.splitlines()[-1] == "Model: m1 · 8 cases"
 
 
@@ -31,6 +31,11 @@ def test_two_failures_fail_and_list_reasons():
     md, passed, _ = report(results(2))
     assert not passed
     assert "❌" in md and "reason 0" in md and "reason 1" in md
+
+
+def test_zero_cases_does_not_pass():
+    md, passed, score = report({"model": "m1", "cases": []})
+    assert not passed and score == 0
 
 
 def test_flaky_listed():

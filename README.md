@@ -221,6 +221,8 @@ Delete `~/Movies/Edit Twin` too if you don't want to keep your style and exports
 ```bash
 uv sync --extra transcribe --extra parakeet   # Python, the locked packages and pytest
 .venv/bin/pytest -q tests     # self-contained: generates its own footage, no Final Cut Pro needed
+uv run pytest -q tests        # same tests, through uv
+uv run python -m evals.run_claude --model claude-sonnet-5-5 --out results.json   # Claude-in-the-loop eval, on your own Claude plan
 ```
 
 The same tests run on GitHub Actions for every pull request (`.github/workflows/tests.yml`), on macOS and Linux. Apple's DTD check only runs locally on a Mac with Final Cut Pro.

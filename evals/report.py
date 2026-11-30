@@ -14,10 +14,10 @@ def report(results, max_failures=1):
     total = len(cases)
     failed = [c for c in cases if not c["passed"]]
     flaky = [c for c in cases if c["passed"] and c.get("flaky")]
-    ok = len(failed) <= max_failures
+    ok = bool(total) and len(failed) <= max_failures  # no cases = runner crashed, never pass
     score = 100 * (total - len(failed)) / total if total else 0.0
     rule = f"at most {max_failures} failed case{'' if max_failures == 1 else 's'}"
-    lines = [f"Edit Twin eval: {score:.0f}% ({total - len(failed)}/{total} cases)", "",
+    lines = [f"## Edit Twin eval: {score:.0f}% ({total - len(failed)}/{total} cases)", "",
              f"{'✅' if ok else '❌'} Rule: {rule} ({len(failed)} failed)", ""]
     if failed:
         lines += ["| Case | Why it failed |", "| --- | --- |"]

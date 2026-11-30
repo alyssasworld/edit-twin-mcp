@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Eval gates: scripted scenarios (Layer A) run on every PR; a Claude-in-the-loop eval (Layer B) runs on PRs that touch skills, tool descriptions or dependencies, comments a score and fails below the threshold. Advisory for now.
 - Install with uv: `install.sh` and CI now use `uv sync --locked`, so everyone gets the exact package versions in `uv.lock`. The installer gets uv with Homebrew if it's missing, and uv fetches Python if needed. Python 3.11 or newer is now required (3.10 couldn't get the filelock security fixes). The lock moves to opentelemetry-api 1.45.2 and av 18.1.1 (18.1.0 was yanked).
 - Parakeet speech-to-text (NVIDIA Parakeet TDT 0.6B v3 via `parakeet-mlx`). On Apple Silicon it's the new default (`auto`), for the 25 European languages it knows; Whisper is used on Intel Macs and for other languages. On the author's footage it caught 16 of 20 um/uh (Whisper: 7), made 46 word errors in 1,196 (Whisper: 79) and ran ~3.6x faster. Existing Whisper transcripts stay cached.
 - Choosing the engine: `update_style` `engine` (`auto`/`whisper`/`parakeet`) and `language`; `./install.sh --engine whisper|parakeet|auto`, which saves `EDIT_TWIN_ASR` as a lock over the saved choice and skips installing Parakeet for `whisper`. The installer, `get_style` and the server log say which engine runs and why.
