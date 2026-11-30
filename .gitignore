@@ -6,3 +6,6 @@ build/
 dist/
 .pytest_cache/
 .DS_Store
+
+# local design notes and plans (superpowers), not part of the repo
+docs/superpowers/
