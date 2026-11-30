@@ -145,3 +145,13 @@ def test_deleted_take_reported(tmp_path):
     a, b = fx.truth.retake_keep
     out = _cut(fx, [*_good_ranges(fx), (a - 0.05, b)], tmp_path)
     assert any("was cut" in f for f in check_edit(fx, out))
+
+
+@pytest.mark.parametrize("maker", MAKERS)
+def test_pauses_kept_check(tmp_path, maker):
+    fx = maker(str(tmp_path))
+    only_fillers = _cut(fx, fx.truth.fillers, tmp_path, "fillers.fcpxml")
+    assert check_edit(fx, only_fillers, ("pauses_kept",)) == []
+    a, b = fx.truth.pauses[0]
+    silence_cut = _cut(fx, [*fx.truth.fillers, (a + 0.05, b - 0.05)], tmp_path, "cut.fcpxml")
+    assert any(f.startswith(f"pause at {a:.2f} s was cut") for f in check_edit(fx, silence_cut, ("pauses_kept",)))

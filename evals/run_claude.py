@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -88,11 +89,18 @@ def _converse(args: list[str], prompts: list[str], cwd: str, timeout: int) -> tu
     stream-json user message and read until that turn's result event. Returns (stdout of each turn, failure or None)."""
     try:
         p = subprocess.Popen(["claude", "-p", "--input-format", "stream-json", *args], cwd=cwd, text=True,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
     except OSError as e:
         return [], f"could not run claude: {e}"
     timed_out = []
-    timer = threading.Timer(timeout, lambda: (timed_out.append(1), p.kill()))
+    def kill_group() -> None:  # claude's MCP server (`uv run ...`) must not outlive the case
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    timer = threading.Timer(timeout, lambda: (timed_out.append(1), kill_group()))
     timer.start()
     turns: list[str] = []
     try:
@@ -106,7 +114,11 @@ def _converse(args: list[str], prompts: list[str], cwd: str, timeout: int) -> tu
             lines, done = [], False
             for ln in p.stdout:
                 lines.append(ln)
-                if '"type":"result"' in ln.replace(" ", "") and json.loads(ln).get("type") == "result":
+                try:
+                    is_result = json.loads(ln).get("type") == "result"
+                except (ValueError, AttributeError):
+                    continue  # not a JSON event line
+                if is_result:
                     done = True
                     break
             turns.append("".join(lines))
@@ -119,7 +131,8 @@ def _converse(args: list[str], prompts: list[str], cwd: str, timeout: int) -> tu
         p.wait()
     finally:
         timer.cancel()
-        p.kill()
+        kill_group()
+        p.wait()
     if timed_out:
         return turns, f"timed out after {timeout} s"
     if len(turns) < len(prompts) or not turns[-1].count('"type":"result"') + turns[-1].count('"type": "result"'):

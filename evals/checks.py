@@ -55,7 +55,7 @@ ALL_CHECKS = ("fillers", "retake", "stutter", "pauses", "scenery", "kept", "part
 
 
 def check_edit(fx: Fixture, output: str, checks: Collection[str] = ALL_CHECKS) -> list[str]:
-    """Failures of the edit at `output`. A category left out of `checks` is not judged: its words may be kept or cut."""
+    """Failures of the edit at `output`. Besides ALL_CHECKS, "pauses_kept" can be selected. A category left out of `checks` is not judged: its words may be kept or cut."""
     t, out = fx.truth, []
     tl = Timeline(output)
     kept = kept_file_ranges(output, _talk(fx))
@@ -99,6 +99,12 @@ def check_edit(fx: Fixture, output: str, checks: Collection[str] = ALL_CHECKS) -
             if gap > t.max_pause + 1e-6 and not over_scenery:
                 out.append(f"pause of {gap:.2f} s at {p[2]:.2f} s on the timeline (between '{wp['w']}' at {wp['s']:.2f} s "
                            f"and '{wn['w']}' at {wn['s']:.2f} s) is longer than {t.max_pause:.2f} s")
+
+    if "pauses_kept" in on:  # for "keep the pauses": a silent stretch between two kept words must stay about as long
+        for a, b in t.pauses:
+            ends = [w for w in words if abs(w["e"] - a) <= TOL or abs(w["s"] - b) <= TOL]
+            if all(_overlap(kept, w["s"], w["e"]) > TOL for w in ends) and _overlap(kept, a, b) < b - a - 0.2:
+                out.append(f"pause at {a:.2f} s was cut ({_overlap(kept, a, b):.2f} s left of {b - a:.2f} s)")
 
     if "connected" in on:
         names = {tl.resource(c.get("ref")).get("name")

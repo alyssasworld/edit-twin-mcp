@@ -7,8 +7,7 @@ from typing import Literal
 
 from .checks import ALL_CHECKS
 
-_NO_PAUSES = tuple(c for c in ALL_CHECKS if c != "pauses")
-_ONLY_UMS = ("fillers", "kept", "partial", "connected", "original")  # retake, stutter and pauses may stay
+_ONLY_UMS = ("fillers", "pauses_kept", "kept", "partial", "connected", "original")  # retake, stutter and pauses may stay
 _TIGHTEN = ("pauses", "scenery", "kept", "partial", "connected", "original")  # words and takes untouched
 _UNTOUCHED = ("kept", "original", "connected")  # captions must not cost the edit anything
 _EXPORTED = "The project is already exported at {project}. Open that file (don't export from Final Cut). "
