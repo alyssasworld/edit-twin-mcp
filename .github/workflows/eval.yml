@@ -1,0 +1,111 @@
+# Claude-in-the-loop eval (Layer B). Runs on PRs that touch skills, tool descriptions
+# or dependencies, comments the score, and fails below the threshold.
+name: Eval
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Claude model to evaluate
+        default: claude-sonnet-5-5
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether to run
+        id: decide
+        env:
+          TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "Skipping: CLAUDE_CODE_OAUTH_TOKEN is not available (fork PR or secret not set)."
+            exit 0
+          fi
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            changed=$(git diff --name-only "$BASE...HEAD")  # on its own line so a git failure aborts the step
+          fi
+          if [ "$EVENT" = "workflow_dispatch" ] ||
+             grep -Eq '^(\.github/workflows/eval\.yml$|skills/|src/edit_twin_mcp/server\.py$|uv\.lock$|pyproject\.toml$|evals/)' <<<"$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping: no skill, tool description, dependency or eval changes."
+          fi
+
+      - uses: astral-sh/setup-uv@v6
+        if: steps.decide.outputs.run == 'true'
+        with:
+          enable-cache: true
+
+      - name: Install ffmpeg
+        if: steps.decide.outputs.run == 'true'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get update -q
+          sudo -E apt-get install -y -q --no-install-recommends ffmpeg
+
+      - name: Install Claude Code
+        if: steps.decide.outputs.run == 'true'
+        run: npm install -g @anthropic-ai/claude-code@2.1.332
+
+      - name: Install Edit Twin
+        if: steps.decide.outputs.run == 'true'
+        run: uv sync --locked
+
+      - name: Run Claude eval
+        if: steps.decide.outputs.run == 'true'
+        env:
+          RAW_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        # `claude setup-token` wraps its output at 80 columns; a pasted line break breaks auth
+        run: |
+          CLAUDE_CODE_OAUTH_TOKEN="$(printf %s "$RAW_TOKEN" | tr -d '[:space:]')"
+          export CLAUDE_CODE_OAUTH_TOKEN
+          uv run python -m evals.run_claude --model "$MODEL" --out results.json
+
+      - name: Score
+        id: score
+        if: always() && steps.decide.outputs.run == 'true' && hashFiles('results.json') != ''
+        continue-on-error: true
+        run: uv run python -m evals.report results.json --comment comment.md
+
+      - name: Comment on the PR
+        if: always() && steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && hashFiles('comment.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq '[.[] | select(.body | startswith("<!-- edit-twin-eval -->"))][0].id // empty' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md
+          else
+            gh pr comment "$PR" --body-file comment.md
+          fi
+
+      - name: Fail below threshold
+        if: always() && steps.decide.outputs.run == 'true' && steps.score.outputs.passed != 'true'
+        env:
+          SCORE: ${{ steps.score.outputs.score }}
+        run: |
+          echo "Eval gate failed (score ${SCORE}%)."
+          exit 1

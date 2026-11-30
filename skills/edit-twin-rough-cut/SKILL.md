@@ -40,7 +40,7 @@ Use the `edit-twin` MCP tools. The user's original project is never modified: th
 4. Finish by suggesting that, if they polish the edit by hand, they ask Claude to `learn_from_edit` (with `save=true` and `look_name`) so the next rough cut matches their style. Pass `format` ("short" or "long") so a vlog's pause settings are saved separately from the reel ones.
 
 ## Rules
-- Never change anything before the user approves the plan in step 2.4.
+- Never change anything before the user approves the plan in step 2.4. A narrow, explicit request (only the ums, only the retake, only the pauses) is already their approval: do just that, without the plan stop; the plan stop is for full rough cuts. For a vlog, "only the pauses" means `find_silences` with `format` "long", then `cut_ranges` with just the pauses between transcript words (never scenery, B-roll or music); don't propose them first.
 - Never edit their original project; always send a new one.
 - Media on an external drive must be plugged in.
 - If a tool fails because of macOS permissions, point them to System Settings > Privacy & Security (Accessibility, and Automation for the app running Claude Code).
