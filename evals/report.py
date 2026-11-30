@@ -19,6 +19,15 @@ def report(results, max_failures=1):
     rule = f"at most {max_failures} failed case{'' if max_failures == 1 else 's'}"
     lines = ["<!-- edit-twin-eval -->", f"## Edit Twin eval: {score:.0f}% ({total - len(failed)}/{total} cases)", "",
              f"{'✅' if ok else '❌'} Rule: {rule} ({len(failed)} failed)", ""]
+    cost = sum(c.get("cost_usd", 0) for c in cases)
+    turns = sum(c.get("turns", 0) for c in cases)
+    mins = round(sum(c.get("seconds", 0) for c in cases) / 60)
+    lines += [f"Usage: ${cost:.2f} API-equivalent · {turns} turns · {mins} min (estimate; on a Claude Pro token "
+              "nothing is charged, it shows how much allowance the run used)", "",
+              "<details><summary>Per-case usage</summary>", "", "| Case | Cost | Turns | Time |", "| --- | --- | --- | --- |"]
+    lines += [f"| {_cell(c['id'])} | ${c.get('cost_usd', 0):.2f} | {c.get('turns', 0)} | {c.get('seconds', 0)} s |"
+              for c in cases]
+    lines += ["", "</details>", ""]
     if failed:
         lines += ["| Case | Why it failed |", "| --- | --- |"]
         lines += [f"| {_cell(c['id'])} | {_cell('; '.join(c['reasons']))} |" for c in failed]

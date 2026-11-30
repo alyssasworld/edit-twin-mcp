@@ -4,6 +4,7 @@ and Claude's tool calls. Never raises for a bad run; a bad run is a failed case.
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import os
 import shutil
@@ -164,7 +165,20 @@ def _converse(args: list[str], prompts: list[str], cwd: str, timeout: int) -> tu
     return turns, None
 
 
-def _attempt(case: Case, model: str, repo: str, timeout: int) -> tuple[list[str], bool]:
+def _add_usage(turns: list[str], usage: collections.Counter) -> None:
+    for t in turns:
+        for ln in t.splitlines():
+            try:
+                ev = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                usage["cost"] += ev.get("total_cost_usd") or 0
+                usage["turns"] += ev.get("num_turns") or 0
+                usage["ms"] += ev.get("duration_ms") or 0
+
+
+def _attempt(case: Case, model: str, repo: str, timeout: int, usage: collections.Counter) -> tuple[list[str], bool]:
     """Returns (failure reasons, infrastructure failure: claude failed before making any tool call)."""
     tmp = tempfile.mkdtemp(prefix="evalb-")
     try:
@@ -191,6 +205,7 @@ def _attempt(case: Case, model: str, repo: str, timeout: int) -> tuple[list[str]
                  "--setting-sources", "project", "--model", model]
         prompts = [case.prompt.format(project=fx.project)] + (["Looks good, go ahead."] if case.approve else [])
         turns, fail = _converse(flags, prompts, tmp, timeout)
+        _add_usage(turns, usage)
         calls = [tool_calls(t) for t in turns]
         turn1 = calls[0] if calls else []
         all_calls = [c for t in calls for c in t]
@@ -203,16 +218,23 @@ def _attempt(case: Case, model: str, repo: str, timeout: int) -> tuple[list[str]
 
 def run_case(case: Case, model: str, repo: str, timeout: int = 600, retry: bool = True,
              deadline: float | None = None) -> dict:
+    usage: collections.Counter = collections.Counter()  # summed over every attempt, retries included
+    r = _run_case(case, model, repo, timeout, retry, deadline, usage)
+    return {**r, "cost_usd": round(usage["cost"], 4), "turns": int(usage["turns"]), "seconds": int(usage["ms"] / 1000)}
+
+
+def _run_case(case: Case, model: str, repo: str, timeout: int, retry: bool, deadline: float | None,
+              usage: collections.Counter) -> dict:
     def left() -> float:
         return float("inf") if deadline is None else deadline - time.monotonic()
 
     if left() < MIN_ATTEMPT_S:
         return {"id": case.id, "passed": False, "flaky": False, "infra": False, "reasons": [BUDGET_NOTE]}
-    reasons, infra = _attempt(case, model, repo, int(min(timeout, left())))
+    reasons, infra = _attempt(case, model, repo, int(min(timeout, left())), usage)
     if not reasons:
         return {"id": case.id, "passed": True, "flaky": False, "infra": False, "reasons": []}
     if retry and not infra and left() >= MIN_ATTEMPT_S:
-        reasons2, _ = _attempt(case, model, repo, int(min(timeout, left())))
+        reasons2, _ = _attempt(case, model, repo, int(min(timeout, left())), usage)
         if not reasons2:
             return {"id": case.id, "passed": True, "flaky": True, "infra": False, "reasons": reasons}
         reasons = reasons2  # report the last attempt

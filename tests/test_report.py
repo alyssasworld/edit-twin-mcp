@@ -52,3 +52,14 @@ def test_cli_writes_comment_and_output(tmp_path, monkeypatch):
     assert main([str(r), "--comment", str(c)]) == 1
     assert "Edit Twin eval" in c.read_text()
     assert o.read_text() == "passed=false\nscore=75\n"
+
+
+def test_usage_line_totals_and_old_results_render():
+    r = results(0)
+    r["cases"][0].update(cost_usd=1.234, turns=5, seconds=90)
+    r["cases"][1].update(cost_usd=0.5, turns=3, seconds=60)
+    md, _, _ = report(r)
+    assert "Usage: $1.73 API-equivalent · 8 turns · 2 min (estimate;" in md
+    assert "| c0 | $1.23 | 5 | 90 s |" in md
+    md, _, _ = report(results(1))  # no usage fields at all
+    assert "Usage: $0.00 API-equivalent · 0 turns · 0 min" in md

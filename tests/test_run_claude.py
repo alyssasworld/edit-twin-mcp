@@ -78,6 +78,13 @@ def test_converse_splits_turns_on_result_events(monkeypatch, tmp_path):
     assert fail is None and len(turns) == 2 and all('"result"' in t for t in turns)
 
 
+def test_usage_sums_every_result_event():
+    u = run_claude.collections.Counter()
+    t = line(type="result", total_cost_usd=0.1, num_turns=2, duration_ms=1500)
+    run_claude._add_usage([t, t + "\n" + line(type="result", total_cost_usd=0.2234), line(type="assistant")], u)
+    assert (round(u["cost"], 4), u["turns"], u["ms"]) == (0.4234, 4, 3000)
+
+
 def _fake_claude(tmp_path, monkeypatch, script):
     fake = tmp_path / "claude"
     fake.write_text("#!/bin/sh\n" + script)
