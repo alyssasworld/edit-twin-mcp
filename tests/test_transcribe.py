@@ -124,3 +124,19 @@ def test_correct_applies_fixes_then_vocabulary_and_rebuilds_text():
     assert seg["words"][3]["p"] == 0.3
     assert len(out["corrections"]) == 3
     assert tr.correct(data, [], None) is data  # nothing to do: untouched
+
+
+def test_stub_transcript_env_wins(tmp_path, monkeypatch):
+    import json
+    stub = {"engine": "stub", "file": "x.mov", "segments": [
+        {"start": 0.0, "end": 1.0, "text": "hi there", "words": [{"w": "hi", "s": 0.0, "e": 0.4, "p": 1.0},
+                                                                   {"w": "there", "s": 0.5, "e": 1.0, "p": 1.0}]}]}
+    stub_path = tmp_path / "stub.json"
+    stub_path.write_text(json.dumps(stub))
+    media = tmp_path / "x.mov"
+    media.write_bytes(b"")
+    monkeypatch.setenv("EDIT_TWIN_STUB_TRANSCRIPT", str(stub_path))
+    for kw in (dict(), dict(language="ja"), dict(prompt="Navier"), dict(engine="parakeet"),
+               dict(force=True), dict(verbatim=False)):
+        assert tr.transcribe_file(str(media), str(tmp_path / "c"), **kw)["segments"] == stub["segments"]
+    assert not (tmp_path / "c").exists() or list((tmp_path / "c").iterdir()) == []

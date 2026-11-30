@@ -225,6 +225,10 @@ def transcribe_file(path: str, cache_dir: str, language: str | None = None,
     with times in seconds of file time. engine: this call's choice; saved_engine: the
     user's saved one (see choose_engine). `prompt` (names to spell) only reaches Whisper;
     for Parakeet use `correct` with a vocabulary."""
+    stub = os.environ.get("EDIT_TWIN_STUB_TRANSCRIPT")  # test/eval only: canned transcript, no model
+    if stub:
+        with open(stub) as fh:
+            return {**json.load(fh), "engine_choice": "stub (EDIT_TWIN_STUB_TRANSCRIPT)"}
     os.makedirs(cache_dir, exist_ok=True)
     engine, why = choose_engine(engine, saved_engine, language)
     if engine == "parakeet":
