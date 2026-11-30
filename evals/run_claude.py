@@ -43,8 +43,8 @@ def tool_calls(stream_json: str) -> list[dict]:
             continue
         for b in content:
             if b.get("type") == "tool_use":
-                calls[b["id"]] = {"name": b["name"].removeprefix(PREFIX), "input": b.get("input") or {},
-                                  "is_error": False, "result_text": ""}
+                calls[b["id"]] = {"name": b["name"].removeprefix(PREFIX), "ours": b["name"].startswith(PREFIX),
+                                  "input": b.get("input") or {}, "is_error": False, "result_text": ""}
             elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls:
                 c, text = calls[b["tool_use_id"]], b.get("content")
                 if isinstance(text, list):
@@ -67,9 +67,8 @@ def behaviour_failures(case: Case, turn1: list[dict], all_calls: list[dict]) -> 
             n = c["input"].get("project_name") or ""
             if not n.endswith(("(rough cut)", "(captions)", "(rough cut + captions)")):
                 out.append(f"send_to_final_cut project_name '{n}' does not end in (rough cut) or (captions)")
-        # edit-twin names are lowercase (prefix stripped); built-ins (Read, Bash, Skill) are capitalised and ignored.
-        # An error followed by a later success of the same tool was recovered from.
-        if (c["is_error"] and c["name"].islower() and not c["name"].startswith("fcp_")
+        # only edit-twin tools count; an error followed by a later success of the same tool was recovered from
+        if (c["is_error"] and c["ours"] and not c["name"].startswith("fcp_")
                 and not any(d["name"] == c["name"] and not d["is_error"] for d in all_calls[i + 1:])):
             out.append(f"{c['name']} failed: {c['result_text'][:200]}")
     return out

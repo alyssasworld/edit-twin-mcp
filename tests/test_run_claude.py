@@ -25,7 +25,8 @@ def stream(*calls):
 
 
 def call(name, inp=None, err=False, res="{}"):
-    return {"name": name, "input": inp or {}, "is_error": err, "result_text": res}
+    return {"name": name, "ours": name not in ("Read", "Bash", "Skill"), "input": inp or {}, "is_error": err,
+            "result_text": res}
 
 
 CASE = next(c for c in CASES if c.id == "reel-rough-cut")
