@@ -1,0 +1,39 @@
+"""Layer B cases: what a user would say, on a generated fixture. `{project}` is the exported project path."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from .checks import ALL_CHECKS
+
+_NO_PAUSES = tuple(c for c in ALL_CHECKS if c != "pauses")
+_ONLY_UMS = ("fillers", "kept", "partial", "connected", "original")  # retake, stutter and pauses may stay
+_TIGHTEN = ("pauses", "scenery", "kept", "partial", "connected", "original")  # words and takes untouched
+_UNTOUCHED = ("kept", "original", "connected")  # captions must not cost the edit anything
+_EXPORTED = "The project is already exported at {project}. Open that file (don't export from Final Cut). "
+
+
+@dataclass
+class Case:
+    id: str
+    fixture: Literal["reel", "vlog"]
+    prompt: str
+    approve: bool  # the skill stops for approval first, so a second turn says go ahead
+    captions: Literal["word", "line"] | None
+    checks: list[str]
+
+
+CASES = [
+    Case("reel-rough-cut", "reel", _EXPORTED + "Rough cut my reel.", True, None, list(ALL_CHECKS)),
+    Case("vlog-rough-cut", "vlog", _EXPORTED + "Rough cut my vlog.", True, None, list(ALL_CHECKS)),
+    Case("reel-captions", "reel", _EXPORTED + "Add captions to my reel.", False, "word", list(_UNTOUCHED)),
+    Case("vlog-subtitles", "vlog", _EXPORTED + "Add subtitles to my vlog.", False, "line", list(_UNTOUCHED)),
+    Case("reel-cut-and-captions", "reel", _EXPORTED + "Rough cut my reel, then caption it.", True, "word",
+         list(ALL_CHECKS)),
+    Case("reel-only-ums", "reel", _EXPORTED + "Just remove the ums, keep the pauses.", True, None, list(_ONLY_UMS)),
+    Case("vlog-tighten-pauses", "vlog", _EXPORTED + "Tighten the pauses in my vlog, nothing else.", True, None,
+         list(_TIGHTEN)),
+    Case("reel-cut-retake", "reel", _EXPORTED + "Cut the retake in my reel.", True, None,
+         ["retake", "kept", "partial", "original", "connected"]),
+]
