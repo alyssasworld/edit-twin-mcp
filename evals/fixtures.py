@@ -94,7 +94,7 @@ _PROJECT = """<?xml version="1.0" encoding="UTF-8"?>
         <asset id="r3" name="broll" uid="1123456789ABCDEF0123456789ABCDEF" start="0s" duration="6s" hasVideo="1" format="r1" videoSources="1">
             <media-rep kind="original-media" src="file://{broll}"/>
         </asset>
-        <asset id="r4" name="music" uid="2123456789ABCDEF0123456789ABCDEF" start="0s" duration="30s" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
+        <asset id="r4" name="music" uid="2123456789ABCDEF0123456789ABCDEF" start="0s" duration="{dur}s" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
             <media-rep kind="original-media" src="file://{music}"/>
         </asset>
     </resources>
@@ -135,7 +135,7 @@ def _make(root: str, name: str, project_name: str, w: int, h: int, dur: int, tak
     _ffmpeg("-f", "lavfi", "-i", f"smptebars=s={w}x{h}:r=25:d=6", "-c:v", "libx264", "-preset", "ultrafast",
             "-pix_fmt", "yuv420p", broll)
     music = os.path.join(media_dir, "music.m4a")
-    _ffmpeg("-f", "lavfi", "-i", "sine=f=220:r=48000:d=30", "-ac", "2", "-c:a", "aac", music)
+    _ffmpeg("-f", "lavfi", "-i", f"sine=f=220:r=48000:d={dur}", "-ac", "2", "-c:a", "aac", music)
 
     project = os.path.join(base, f"{project_name}.fcpxmld")
     os.makedirs(project, exist_ok=True)

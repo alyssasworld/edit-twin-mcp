@@ -37,3 +37,16 @@ def test_fixtures_are_consistent(tmp_path, maker):
     # the project opens and the stub's file path matches its clips
     tl = fcpxml.Timeline(fx.project)
     assert tl.map_transcript(json.load(open(fx.transcript))["file"], json.load(open(fx.transcript)))
+
+
+@pytest.mark.parametrize("maker", [make_reel, make_vlog])
+def test_audio_truth(tmp_path, maker):
+    from edit_twin_mcp import media
+
+    fx = maker(str(tmp_path))
+    found = media.detect_silence(os.path.join(fx.media, "talk.mov"), -32, 0.4)
+    for a, b in fx.truth.pauses:
+        assert any(s <= a + 0.1 and e >= b - 0.1 for s, e in found), (a, b, found)
+    if fx.truth.scenery:
+        a, b = fx.truth.scenery
+        assert not [1 for s, e in found if s < b and e > a], found
