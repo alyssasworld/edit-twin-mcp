@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 
 from .cases import CASES, Case
 from .checks import check_captions, check_edit
@@ -82,28 +83,48 @@ def grade(case: Case, fx, turn1: list[dict], all_calls: list[dict]) -> list[str]
     return reasons
 
 
-def _claude(args: list[str], cwd: str, timeout: int) -> tuple[str, str | None]:
-    """Returns (stdout, failure reason or None)."""
+def _converse(args: list[str], prompts: list[str], cwd: str, timeout: int) -> tuple[list[str], str | None]:
+    """One claude process for the whole case (one MCP server, like a real conversation): send each prompt as a
+    stream-json user message and read until that turn's result event. Returns (stdout of each turn, failure or None)."""
     try:
-        p = subprocess.run(["claude", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return "", f"timed out after {timeout} s"
+        p = subprocess.Popen(["claude", "-p", "--input-format", "stream-json", *args], cwd=cwd, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError as e:
-        return "", f"could not run claude: {e}"
-    if p.returncode:
-        return p.stdout, f"claude exited with code {p.returncode}: {p.stderr[-300:]}"
-    return p.stdout, None
-
-
-def _session_id(stream: str) -> str | None:
-    for ln in reversed(stream.splitlines()):
+        return [], f"could not run claude: {e}"
+    timed_out = []
+    timer = threading.Timer(timeout, lambda: (timed_out.append(1), p.kill()))
+    timer.start()
+    turns: list[str] = []
+    try:
+        for prompt in prompts:
+            msg = {"type": "user", "message": {"role": "user", "content": prompt}}
+            try:
+                p.stdin.write(json.dumps(msg) + "\n")
+                p.stdin.flush()
+            except OSError:
+                break
+            lines, done = [], False
+            for ln in p.stdout:
+                lines.append(ln)
+                if '"type":"result"' in ln.replace(" ", "") and json.loads(ln).get("type") == "result":
+                    done = True
+                    break
+            turns.append("".join(lines))
+            if not done:
+                break
         try:
-            sid = json.loads(ln).get("session_id")
-        except ValueError:
-            continue
-        if sid:
-            return sid
-    return None
+            p.stdin.close()
+        except OSError:
+            pass
+        p.wait()
+    finally:
+        timer.cancel()
+        p.kill()
+    if timed_out:
+        return turns, f"timed out after {timeout} s"
+    if len(turns) < len(prompts) or not turns[-1].count('"type":"result"') + turns[-1].count('"type": "result"'):
+        return turns, f"claude exited with code {p.returncode} before finishing"
+    return turns, None
 
 
 def _attempt(case: Case, model: str, repo: str, timeout: int) -> list[str]:
@@ -129,27 +150,22 @@ def _attempt(case: Case, model: str, repo: str, timeout: int) -> list[str]:
                                                     "env": env}}}, fh)
         flags = ["--output-format", "stream-json", "--verbose", "--mcp-config", cfg, "--strict-mcp-config",
                  "--allowedTools", "mcp__edit-twin__*", "--model", model]
-        out1, fail = _claude(["-p", case.prompt.format(project=fx.project), *flags], tmp, timeout)
-        turn1 = tool_calls(out1)
-        all_calls = turn1
-        if not fail and case.approve:
-            sid = _session_id(out1)
-            if not sid:
-                return ["no session id to resume"] + grade(case, fx, turn1, turn1)
-            out2, fail = _claude(["-p", "Looks good, go ahead.", "--resume", sid, *flags], tmp, timeout)
-            all_calls = turn1 + tool_calls(out2)
-        return ([fail] if fail else []) + grade(case, fx, turn1, all_calls)
+        prompts = [case.prompt.format(project=fx.project)] + (["Looks good, go ahead."] if case.approve else [])
+        turns, fail = _converse(flags, prompts, tmp, timeout)
+        calls = [tool_calls(t) for t in turns]
+        turn1 = calls[0] if calls else []
+        return ([fail] if fail else []) + grade(case, fx, turn1, [c for t in calls for c in t])
     except Exception as e:  # a broken run is a failed case, not a crashed suite
         return [f"runner error: {type(e).__name__}: {e}"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def run_case(case: Case, model: str, repo: str, timeout: int = 600) -> dict:
+def run_case(case: Case, model: str, repo: str, timeout: int = 600, retry: bool = True) -> dict:
     reasons = _attempt(case, model, repo, timeout)
     if not reasons:
         return {"id": case.id, "passed": True, "flaky": False, "reasons": []}
-    if not _attempt(case, model, repo, timeout):
+    if retry and not _attempt(case, model, repo, timeout):
         return {"id": case.id, "passed": True, "flaky": True, "reasons": reasons}
     return {"id": case.id, "passed": False, "flaky": False, "reasons": reasons}
 
@@ -159,10 +175,11 @@ def main() -> None:
     ap.add_argument("--model", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--case")
+    ap.add_argument("--no-retry", action="store_true", help="skip the one retry (local debugging)")
     a = ap.parse_args()
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     cases = [c for c in CASES if not a.case or c.id == a.case]
-    res = {"model": a.model, "cases": [run_case(c, a.model, repo) for c in cases]}
+    res = {"model": a.model, "cases": [run_case(c, a.model, repo, retry=not a.no_retry) for c in cases]}
     with open(a.out, "w") as fh:
         json.dump(res, fh, indent=2)
     print(json.dumps(res, indent=2))

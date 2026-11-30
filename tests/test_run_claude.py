@@ -59,9 +59,18 @@ def test_no_send_reported():
 
 
 def test_claude_failure_is_a_failed_case(monkeypatch):
-    def boom(*a, **k):
-        raise subprocess.TimeoutExpired("claude", 1)
-    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(run_claude, "_converse", lambda *a: ([], "timed out after 1 s"))
     monkeypatch.setattr(run_claude, "make_reel", lambda root: type("F", (), {"project": "p", "work_dir": "w", "transcript": "t"})())  # skip ffmpeg
     r = run_claude.run_case(CASE, "m", os.getcwd(), timeout=1)
     assert r["passed"] is False and any("timed out" in x for x in r["reasons"])
+
+
+def test_converse_splits_turns_on_result_events(monkeypatch, tmp_path):
+    fake = tmp_path / "claude"
+    # echoes one canned turn (ending in a result event) per stdin line
+    fake.write_text("#!/bin/sh\nwhile read l; do echo '{\"type\":\"assistant\",\"message\":{\"content\":[]}}'; "
+                    "echo '{\"type\":\"result\",\"session_id\":\"s\"}'; done\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    turns, fail = run_claude._converse([], ["a", "b"], str(tmp_path), 20)
+    assert fail is None and len(turns) == 2 and all('"result"' in t for t in turns)
