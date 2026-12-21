@@ -3,6 +3,7 @@
 ## 0.2.0 (beta)
 - Safety labels on all 56 tools (read-only, destructive, or neither), so Claude and other MCP clients can tell which tools only look, which could remove or overwrite something, and which just make changes. A test keeps every tool labelled and checks the read-only ones change nothing.
 - Fix: outlined captions came out hollow in Final Cut Pro (outline only, no fill). The outline width is now always written so the fill stays, and a width of 0 means no outline.
+- Fix: after a small edit ("only the pauses", "cut the retake"), Claude sometimes saved the project as a file instead of sending it to Final Cut Pro. The server's instructions now tell it to always finish by sending.
 - Security: `filelock` 4.3.0, used by the speech packages, fixes 30 published advisories (25 low, 5 medium).
 
 ## 0.1.0 (beta)

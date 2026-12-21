@@ -37,7 +37,8 @@ How it works: Final Cut Pro can't be edited directly by scripts, so the workflow
 3) edit with the timeline tools (cuts, silence removal, markers, titles, B-roll, volume, copying
    effects such as a colour grade between clips). Every edit can be undone with `undo`;
 4) `send_to_final_cut` saves a NEW project next to the original and imports it into Final Cut Pro.
-   The user's original project is never modified.
+   The user's original project is never modified. When an edit is done, always
+   finish by sending it, however small; use `save_timeline` instead only if they ask for just a file.
 
 Times are seconds from the start of the timeline (decimals OK) or timecode "MM:SS", "HH:MM:SS:FF".
 Clip refs: "4" = the 5th clip in the primary storyline, "4.0" = first connected item on it
