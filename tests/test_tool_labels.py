@@ -21,10 +21,11 @@ preview_frame""".split()
 DESTRUCTIVE = """fcp_export_project fcp_menu fcp_shortcut open_timeline cut_ranges keep_ranges delete_clip
 trim_clip remove_markers edit_title copy_effects remove_effects remove_silences apply_look save_look
 apply_audio_style save_audio_style save_caption_style update_style learn_from_edit add_captions
-remove_captions export_srt render_preview save_timeline send_to_final_cut""".split()
+remove_captions export_srt render_preview save_timeline send_to_final_cut set_volume
+normalize_audio""".split()
 
-BARE = """fcp_launch fcp_import_xml fcp_go_to split_clip move_clip add_marker add_title set_volume
-enable_clip insert_media normalize_audio fit_to_timeline compare_engines undo redo""".split()
+BARE = """fcp_launch fcp_import_xml fcp_go_to split_clip move_clip add_marker add_title
+enable_clip insert_media fit_to_timeline compare_engines undo redo""".split()
 
 
 def label_of(annotations) -> str:

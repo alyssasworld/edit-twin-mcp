@@ -186,6 +186,7 @@ def test_caption_outline_width_is_always_negative_so_the_fill_stays():
     assert stroke_width(3) == "-3"
     assert stroke_width(-3) == "-3"
     assert stroke_width(None) == "-2"
+    assert stroke_width(0) is None                      # 0 means no outline
 
 
 def test_duplicate_fonts_are_found(monkeypatch):

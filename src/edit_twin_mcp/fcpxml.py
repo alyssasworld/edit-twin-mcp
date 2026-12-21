@@ -1015,10 +1015,11 @@ class Timeline:
                  "fontSize": f"{float(style['size']):g}" if style.get("size") else None,
                  "fontColor": self._color(style["color"]) if style.get("color") else None,
                  "alignment": style.get("alignment") or (None if tpl else "center")}
-        if style.get("stroke_color"):
+        stroke_width = style.get("stroke_width")
+        if style.get("stroke_color") and stroke_width != 0:
             attrs["strokeColor"] = self._color(style["stroke_color"])
             # Final Cut draws a positive width as outline only (hollow); negative keeps the fill
-            attrs["strokeWidth"] = f"{-abs(float(style.get('stroke_width') or 2)):g}"
+            attrs["strokeWidth"] = f"{-abs(float(2 if stroke_width is None else stroke_width)):g}"
         if style.get("shadow"):
             attrs.update({"shadowColor": "0 0 0 0.6", "shadowOffset": "3 315", "shadowBlurRadius": "6"})
         for k, v in attrs.items():

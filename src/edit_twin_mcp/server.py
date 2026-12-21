@@ -61,8 +61,9 @@ def tool(fn=None, *, read_only=False, destructive=False):
     """Register a tool, with its safety label for the client, and pass error messages
     through to Claude so it can react (e.g. a wrong clip ref, missing permission, file not found).
     Labels: `@tool(read_only=True)` changes nothing of the user's (timeline, saved style, files,
-    Final Cut Pro); `@tool(destructive=True)` could remove or overwrite something; bare `@tool` changes
-    things but removes or overwrites nothing."""
+    Final Cut Pro), though it may cache transcripts, download a speech model or open Final Cut;
+    `@tool(destructive=True)` could remove or overwrite something, even if undo can restore it;
+    bare `@tool` adds, moves or adjusts things without losing any."""
     if fn is None:
         return functools.partial(tool, read_only=read_only, destructive=destructive)
 
@@ -349,7 +350,7 @@ def edit_title(ref: str, text: str | None = None, color: str | None = None, size
     return _edit(_tl().edit_title, ref, text, color, size)
 
 
-@tool
+@tool(destructive=True)
 def set_volume(ref: str, db: float) -> dict:
     """Set a clip's volume in dB (0 = unchanged, -6 = quieter, -20 = background music)."""
     return _edit(_tl().set_volume, ref, db)
@@ -572,7 +573,7 @@ def find_repeats(window_seconds: float = 20.0) -> dict:
             "how_to_apply": "cut_ranges with [[remove_from, remove_to], ...] for the ones you approve"}
 
 
-@tool
+@tool(destructive=True)
 def normalize_audio(target_peak_db: float = -2.0, per_clip: bool = False, refs: list[str] | None = None) -> dict:
     """Set dialogue gain so the loudest peak of the edit sits at target_peak_db (default −2 dB).
     One shared gain by default so takes stay balanced; per_clip=True levels each clip
