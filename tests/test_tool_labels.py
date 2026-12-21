@@ -32,7 +32,8 @@ def label_of(annotations) -> str:
         return "no label"
     if annotations.read_only_hint:
         return "read-only"
-    return "destructive" if annotations.destructive_hint else "bare"
+    # a missing destructive_hint isn't "bare": clients then assume the tool is destructive
+    return {True: "destructive", False: "bare"}.get(annotations.destructive_hint, "destructive_hint missing")
 
 
 def test_every_tool_has_the_label_it_should():
