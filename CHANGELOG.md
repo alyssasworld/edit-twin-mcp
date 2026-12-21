@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Safety labels on all 56 tools (read-only, destructive, or neither), so Claude and other MCP clients can tell which tools only look, which could remove or overwrite something, and which just make changes. A test keeps every tool labelled and checks the read-only ones change nothing.
 - Fix: outlined captions came out hollow in Final Cut Pro (outline only, no fill). The outline width is now always written so the fill stays.
 - Eval gates: scripted scenarios (Layer A) run on every PR; a Claude-in-the-loop eval (Layer B) runs on PRs that touch skills, tool descriptions or dependencies, comments a score and fails below the threshold. Advisory for now.
 - Install with uv: `install.sh` and CI now use `uv sync --locked`, so everyone gets the exact package versions in `uv.lock`. The installer gets uv with Homebrew if it's missing, and uv fetches Python if needed. Python 3.11 or newer is now required (3.10 couldn't get the filelock security fixes). The lock moves to opentelemetry-api 1.45.2 and av 18.1.1 (18.1.0 was yanked).
