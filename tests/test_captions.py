@@ -169,6 +169,25 @@ def test_multi_line_captions_lift_so_the_last_line_stays_in_frame():
     assert captions.line_height(LINE) == 60.0           # no font installed: 1.2 x size
 
 
+def test_caption_outline_width_is_always_negative_so_the_fill_stays():
+    from types import SimpleNamespace
+
+    from edit_twin_mcp.fcpxml import Timeline
+    stub = SimpleNamespace(_basic_title_effect=lambda: "r9", _color=lambda c: "1 1 1 1")
+    ids = iter(range(100))
+
+    def stroke_width(stroke_width_in_style):
+        style = {**LINE, "stroke_color": "#000000"}
+        if stroke_width_in_style is not None:
+            style["stroke_width"] = stroke_width_in_style
+        title = Timeline._caption_title(stub, style, {}, lambda: f"ts{next(ids)}", 1)
+        return title.find("text-style-def/text-style").get("strokeWidth")
+
+    assert stroke_width(3) == "-3"
+    assert stroke_width(-3) == "-3"
+    assert stroke_width(None) == "-2"
+
+
 def test_duplicate_fonts_are_found(monkeypatch):
     from edit_twin_mcp import fonts
     faces = ({"family": "Marjorie", "face": "Regular", "path": "/f/Marjorie-Regular.otf", "variable": False},

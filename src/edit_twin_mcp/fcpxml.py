@@ -1017,7 +1017,8 @@ class Timeline:
                  "alignment": style.get("alignment") or (None if tpl else "center")}
         if style.get("stroke_color"):
             attrs["strokeColor"] = self._color(style["stroke_color"])
-            attrs["strokeWidth"] = f"{float(style.get('stroke_width') or 2):g}"
+            # Final Cut draws a positive width as outline only (hollow); negative keeps the fill
+            attrs["strokeWidth"] = f"{-abs(float(style.get('stroke_width') or 2)):g}"
         if style.get("shadow"):
             attrs.update({"shadowColor": "0 0 0 0.6", "shadowOffset": "3 315", "shadowBlurRadius": "6"})
         for k, v in attrs.items():
