@@ -167,3 +167,9 @@ def test_captions_may_add_before_approval():
     case = next(c for c in CASES if c.id == "reel-captions")
     early = [call("add_captions")]
     assert not any("before the plan" in f for f in run_claude.behaviour_failures(case, early, early))
+
+
+def test_tool_calls_skips_events_whose_message_is_text():
+    denied = line(type="system", subtype="permission_denied", message="not allowed")
+    calls = run_claude.tool_calls(denied + "\n" + stream(("get_style", {}, "{}", False)))
+    assert [call["name"] for call in calls] == ["get_style"]

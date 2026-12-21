@@ -39,7 +39,8 @@ def tool_calls(stream_json: str) -> list[dict]:
             msg = json.loads(ln)
         except ValueError:
             continue
-        content = (msg.get("message") or {}).get("content")
+        message = msg.get("message")  # plain text on some system events, e.g. permission_denied
+        content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, list):
             continue
         for b in content:
