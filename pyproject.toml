@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "edit-twin-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "An MCP server that lets Claude Code rough-cut your Final Cut Pro projects, and learns your editing style from your own edits."
 readme = "README.md"
 license = "MIT"
