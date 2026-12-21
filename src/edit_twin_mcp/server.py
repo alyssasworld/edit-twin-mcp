@@ -19,6 +19,7 @@ from typing import Literal
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import fcp_app, media, style
 from .fcpxml import EditError, Timeline
@@ -56,9 +57,15 @@ mcp = MCPServer("edit-twin", instructions=INSTRUCTIONS)
 _state: dict = {"tl": None}
 
 
-def tool(fn):
-    """Register a tool and pass error messages through to Claude so it can react
-    (e.g. a wrong clip ref, missing permission, file not found)."""
+def tool(fn=None, *, read_only=False, destructive=False):
+    """Register a tool, with its safety label for the client, and pass error messages
+    through to Claude so it can react (e.g. a wrong clip ref, missing permission, file not found).
+    Labels: `@tool(read_only=True)` changes nothing of the user's (timeline, saved style, files,
+    Final Cut Pro), though it may cache transcripts, download a speech model or open Final Cut;
+    `@tool(destructive=True)` could remove or overwrite something, even if undo can restore it;
+    bare `@tool` adds, moves or adjusts things without losing any."""
+    if fn is None:
+        return functools.partial(tool, read_only=read_only, destructive=destructive)
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
@@ -72,7 +79,10 @@ def tool(fn):
         except Exception as e:
             raise ToolError(f"{type(e).__name__}: {e}") from e
 
-    return mcp.tool()(wrapper)
+    # destructive_hint is set explicitly: MCP assumes a tool is destructive when it is missing
+    annotations = (ToolAnnotations(read_only_hint=True) if read_only else
+                   ToolAnnotations(read_only_hint=False, destructive_hint=destructive))
+    return mcp.tool(annotations=annotations)(wrapper)
 
 
 def _tl() -> Timeline:
@@ -112,7 +122,7 @@ def _seconds_list(ranges) -> list[tuple]:
 #  Live Final Cut Pro app
 # --------------------------------------------------------------------------- #
 
-@tool
+@tool(read_only=True)
 def fcp_status() -> dict:
     """Is Final Cut Pro installed/running, its version, and whether it is frontmost."""
     return fcp_app.status()
@@ -124,13 +134,13 @@ def fcp_launch() -> dict:
     return fcp_app.launch()
 
 
-@tool
+@tool(read_only=True)
 def fcp_library_overview() -> list:
     """List open libraries, their events and projects (read from Final Cut Pro)."""
     return fcp_app.library_overview()
 
 
-@tool
+@tool(destructive=True)
 def fcp_export_project(filename: str | None = None, open_after: bool = True) -> dict:
     """Export the project currently open in Final Cut Pro's timeline as FCPXML
     (drives File > Export XML…), then open it for editing. The user should have the
@@ -160,7 +170,7 @@ def fcp_import_xml(path: str) -> dict:
             "note": "Final Cut Pro may ask which library to use; the new project appears in its event."}
 
 
-@tool
+@tool(destructive=True)
 def fcp_menu(path: list[str]) -> dict:
     """Click a Final Cut Pro menu item, e.g. ["Modify", "Balance Color"] or
     ["File", "Share", "Master File (default)…"]. With a single entry (["Modify"])
@@ -170,7 +180,7 @@ def fcp_menu(path: list[str]) -> dict:
     return {"clicked": fcp_app.click_menu(path)}
 
 
-@tool
+@tool(destructive=True)
 def fcp_shortcut(action: str | None = None, key: str | None = None, modifiers: list[str] | None = None) -> dict:
     """Press a Final Cut Pro shortcut in the app. Either a named `action`
     (play_pause, blade, blade_all, add_marker, undo, redo, next_edit, previous_edit,
@@ -197,7 +207,7 @@ def fcp_go_to(time: str, fps: float = 30) -> dict:
     return {"playhead": tc}
 
 
-@tool
+@tool(read_only=True)
 def fcp_screenshot() -> Image:
     """Screenshot of the screen, to see what Final Cut Pro is showing."""
     out = os.path.join(tempfile.gettempdir(), "edit_twin_screen.png")
@@ -209,7 +219,7 @@ def fcp_screenshot() -> Image:
 #  Timeline: open / read
 # --------------------------------------------------------------------------- #
 
-@tool
+@tool(read_only=True)
 def find_fcpxml_files(folder: str | None = None, days: int = 14) -> list:
     """Find recent FCPXML exports (.fcpxml/.fcpxmld) in the working folder, Movies,
     Desktop, Downloads and Documents (or a given folder)."""
@@ -232,7 +242,7 @@ def find_fcpxml_files(folder: str | None = None, days: int = 14) -> list:
             for p, m in sorted(found.items(), key=lambda kv: -kv[1])][:30]
 
 
-@tool
+@tool(destructive=True)
 def open_timeline(path: str, project: str | None = None) -> dict:
     """Load an exported FCPXML file or .fcpxmld bundle for editing. If the file holds
     several projects, pick one by name. Returns a summary and the clip list."""
@@ -241,7 +251,7 @@ def open_timeline(path: str, project: str | None = None) -> dict:
     return {"summary": tl.summary(), "items": tl.list_items()}
 
 
-@tool
+@tool(read_only=True)
 def get_timeline(start: float | None = None, end: float | None = None) -> dict:
     """Clips in the primary storyline with refs, times, source media, effects,
     volume and their connected items (B-roll, titles, audio). Optionally only
@@ -250,13 +260,13 @@ def get_timeline(start: float | None = None, end: float | None = None) -> dict:
     return {"summary": tl.summary(), "items": tl.list_items(start, end)}
 
 
-@tool
+@tool(read_only=True)
 def list_markers() -> list:
     """All markers (standard, to-do, chapter) with their times."""
     return _tl().list_markers()
 
 
-@tool
+@tool(read_only=True)
 def probe_media(path: str) -> dict:
     """Media file info: duration, resolution, frame rate, audio, timecode."""
     return media.probe(os.path.abspath(os.path.expanduser(path)))
@@ -266,7 +276,7 @@ def probe_media(path: str) -> dict:
 #  Timeline edits
 # --------------------------------------------------------------------------- #
 
-@tool
+@tool(destructive=True)
 def cut_ranges(ranges: list[list[float]], connected: Literal["keep", "delete"] = "keep") -> dict:
     """Ripple-delete time ranges from the primary storyline, e.g. [[12.5, 15], [40, 41.2]].
     Later clips slide left. connected="keep" re-attaches B-roll/titles anchored inside a
@@ -276,7 +286,7 @@ def cut_ranges(ranges: list[list[float]], connected: Literal["keep", "delete"] =
     return _edit(tl.cut_ranges, rs, connected=connected)
 
 
-@tool
+@tool(destructive=True)
 def keep_ranges(ranges: list[list[float]]) -> dict:
     """Keep only these time ranges (in order) and remove everything else — handy for
     building a short/teaser from a longer edit."""
@@ -290,14 +300,14 @@ def split_clip(time: str) -> dict:
     return _edit(_tl().split_at, time)
 
 
-@tool
+@tool(destructive=True)
 def delete_clip(ref: str, ripple: bool = True) -> dict:
     """Delete a clip by ref ("3" or connected "3.0"). ripple=True closes the gap;
     ripple=False leaves a gap so timing is unchanged."""
     return _edit(_tl().delete_item, ref, ripple)
 
 
-@tool
+@tool(destructive=True)
 def trim_clip(ref: str, trim_start: float = 0, trim_end: float = 0) -> dict:
     """Shorten a clip: remove `trim_start` seconds from its beginning and `trim_end`
     from its end (ripples the storyline)."""
@@ -317,7 +327,7 @@ def add_marker(time: str, name: str, kind: Literal["standard", "todo", "chapter"
     return _edit(_tl().add_marker, time, name, kind, note)
 
 
-@tool
+@tool(destructive=True)
 def remove_markers(name_contains: str | None = None,
                    kind: Literal["standard", "todo", "chapter"] | None = None) -> dict:
     """Remove markers, optionally only those whose name contains text or of one kind."""
@@ -334,13 +344,13 @@ def add_title(text: str, time: str, duration: float = 3.0, lane: int = 1,
     return _edit(_tl().add_title, text, time, duration, lane, font, size, color, bold, y_offset, alignment)
 
 
-@tool
+@tool(destructive=True)
 def edit_title(ref: str, text: str | None = None, color: str | None = None, size: float | None = None) -> dict:
     """Change an existing title's text, colour or size (ref like "2.0")."""
     return _edit(_tl().edit_title, ref, text, color, size)
 
 
-@tool
+@tool(destructive=True)
 def set_volume(ref: str, db: float) -> dict:
     """Set a clip's volume in dB (0 = unchanged, -6 = quieter, -20 = background music)."""
     return _edit(_tl().set_volume, ref, db)
@@ -352,7 +362,7 @@ def enable_clip(ref: str, enabled: bool = True) -> dict:
     return _edit(_tl().set_enabled, ref, enabled)
 
 
-@tool
+@tool(destructive=True)
 def copy_effects(from_ref: str, to_refs: list[str], name_contains: str | None = None,
                  replace_existing: bool = True) -> dict:
     """Copy video/audio effects from one clip to others, e.g. a colour grade or LUT.
@@ -361,7 +371,7 @@ def copy_effects(from_ref: str, to_refs: list[str], name_contains: str | None = 
     return _edit(_tl().copy_effects, from_ref, to_refs, name_contains, replace_existing)
 
 
-@tool
+@tool(destructive=True)
 def remove_effects(ref: str, name_contains: str | None = None) -> dict:
     """Remove effects from a clip (all, or those whose name contains text)."""
     return _edit(_tl().remove_effects, ref, name_contains)
@@ -394,7 +404,7 @@ def _silence_args(threshold_db, min_silence, keep_after_speech, keep_before_spee
     return {k: saved[k] if v is None else v for k, v in given.items()}
 
 
-@tool
+@tool(read_only=True)
 def find_silences(threshold_db: float | None = None, min_silence: float | None = None,
                   keep_after_speech: float | None = None, keep_before_speech: float | None = None,
                   format: Literal["auto", "short", "long"] = "auto") -> dict:
@@ -417,7 +427,7 @@ def find_silences(threshold_db: float | None = None, min_silence: float | None =
     return out
 
 
-@tool
+@tool(destructive=True)
 def remove_silences(threshold_db: float | None = None, min_silence: float | None = None,
                     keep_after_speech: float | None = None, keep_before_speech: float | None = None,
                     format: Literal["auto", "short", "long"] = "auto") -> dict:
@@ -452,7 +462,7 @@ def _transcript(f: str, language: str | None = None, vocabulary: str | None = No
     return tr.correct(data, _terms(vocabulary, asr.get("vocabulary")), asr.get("fixes"))
 
 
-@tool
+@tool(read_only=True)
 def transcribe(start: float | None = None, end: float | None = None, include_words: bool = False,
                language: str | None = None, vocabulary: str | None = None, refresh: bool = False,
                engine: Literal["auto", "whisper", "parakeet"] | None = None) -> dict:
@@ -543,7 +553,7 @@ def compare_engines(start: float | None = None, end: float | None = None,
     return out
 
 
-@tool
+@tool(read_only=True)
 def find_repeats(window_seconds: float = 20.0) -> dict:
     """Find stutters ("to new to new tech"), retakes (a phrase or sentence started
     again) and filler sounds (um/uh) in the transcript. Each result proposes removing the FIRST take and keeping
@@ -563,7 +573,7 @@ def find_repeats(window_seconds: float = 20.0) -> dict:
             "how_to_apply": "cut_ranges with [[remove_from, remove_to], ...] for the ones you approve"}
 
 
-@tool
+@tool(destructive=True)
 def normalize_audio(target_peak_db: float = -2.0, per_clip: bool = False, refs: list[str] | None = None) -> dict:
     """Set dialogue gain so the loudest peak of the edit sits at target_peak_db (default −2 dB).
     One shared gain by default so takes stay balanced; per_clip=True levels each clip
@@ -593,7 +603,7 @@ def fit_to_timeline(ref: str | None = None, name_contains: str | None = None) ->
 #  Captions
 # --------------------------------------------------------------------------- #
 
-@tool
+@tool(read_only=True)
 def list_fonts(query: str | None = None) -> dict:
     """Fonts: the ones the user works with (saved in their style) and, with query, the
     installed fonts matching it ("avenir", "futura") with their exact family and face
@@ -624,7 +634,7 @@ def _caption_format(fmt: str) -> str:
     return captions.pick_format(w, h, secs(tl.duration()))
 
 
-@tool
+@tool(destructive=True)
 def save_caption_style(name: str, mode: Literal["word", "line"] | None = None,
                        from_title: str | None = None, font: str | None = None, face: str | None = None,
                        size: float | None = None, color: str | None = None,
@@ -753,7 +763,7 @@ def _build_captions(style_name, fmt, start, end, fixes, language, vocabulary):
     return name, fmt, s, captions.build(words, s, captions.title_width(w, h), limit), warnings
 
 
-@tool
+@tool(destructive=True)
 def add_captions(style_name: str | None = None, format: Literal["auto", "short", "long"] = "auto",
                  start: float | None = None, end: float | None = None,
                  fixes: dict[str, str] | None = None, dry_run: bool = False,
@@ -817,13 +827,13 @@ def add_captions(style_name: str | None = None, format: Literal["auto", "short",
     return out
 
 
-@tool
+@tool(destructive=True)
 def remove_captions() -> dict:
     """Remove all captions added by add_captions (other titles are left alone)."""
     return _edit(_tl().remove_captions)
 
 
-@tool
+@tool(destructive=True)
 def export_srt(output_path: str | None = None, style_name: str | None = None,
                fixes: dict[str, str] | None = None, max_lines: int = 2) -> dict:
     """Write an .srt subtitle file of the current edit (e.g. to upload to YouTube as closed
@@ -849,7 +859,7 @@ def export_srt(output_path: str | None = None, style_name: str | None = None,
 #  Your style: looks, audio chain, learning from your own edits
 # --------------------------------------------------------------------------- #
 
-@tool
+@tool(read_only=True)
 def get_style() -> dict:
     """The user's saved editing style: pause-cut tightness, audio chain, default look,
     saved looks, caption styles, the fonts they use, notes learned from their edits, and
@@ -871,7 +881,7 @@ def get_style() -> dict:
     return out
 
 
-@tool
+@tool(destructive=True)
 def update_style(threshold_db: float | None = None, min_silence: float | None = None,
                  keep_after_speech: float | None = None, keep_before_speech: float | None = None,
                  default_look: str | None = None, remove_stutters: bool | None = None,
@@ -939,7 +949,7 @@ def update_style(threshold_db: float | None = None, min_silence: float | None = 
     return out
 
 
-@tool
+@tool(destructive=True)
 def save_look(name: str, ref: str | None = None, make_default: bool = True) -> dict:
     """Save the effects on an adjustment clip in the open timeline (e.g. the one you made
     with your colour preset) as a reusable look, so future rough cuts can add it
@@ -960,7 +970,7 @@ def save_look(name: str, ref: str | None = None, make_default: bool = True) -> d
     return {"saved": path, "effects": look["effects"], "default": make_default}
 
 
-@tool
+@tool(destructive=True)
 def apply_look(name: str | None = None, replace_existing: bool = True) -> dict:
     """Add an adjustment clip with a saved look (default: the style's default look) over the
     whole timeline. Replaces an existing empty/same-named adjustment clip. Run after cutting
@@ -973,7 +983,7 @@ def apply_look(name: str | None = None, replace_existing: bool = True) -> dict:
     return _edit(_tl().apply_look, look, look.get("name", name), replace_existing)
 
 
-@tool
+@tool(destructive=True)
 def save_audio_style(ref: str = "0") -> dict:
     """Save a clip's audio chain (volume, Loudness / Noise Removal / EQ enhancements,
     audio effects) as the user's default dialogue sound, from a clip they set up by hand."""
@@ -985,7 +995,7 @@ def save_audio_style(ref: str = "0") -> dict:
     return {"saved": a["summary"]}
 
 
-@tool
+@tool(destructive=True)
 def apply_audio_style(refs: list[str] | None = None) -> dict:
     """Apply the saved dialogue sound (see save_audio_style) to every dialogue clip in the
     storyline, or to the given refs. Use instead of normalize_audio when a style is saved."""
@@ -995,7 +1005,7 @@ def apply_audio_style(refs: list[str] | None = None) -> dict:
     return _edit(_tl().apply_audio_style, st["audio"], refs)
 
 
-@tool
+@tool(read_only=True)
 def measure_loudness(start: float | None = None, end: float | None = None) -> dict:
     """Measure the edit's dialogue loudness (integrated LUFS, true peak) from the storyline
     clips with their clip volume applied. Final Cut's Loudness enhancement isn't simulated,
@@ -1020,7 +1030,7 @@ def measure_loudness(start: float | None = None, end: float | None = None) -> di
     return media.measure_loudness(segs)
 
 
-@tool
+@tool(destructive=True)
 def learn_from_edit(your_version: str | None = None, claude_version: str | None = None,
                     save: bool = False, look_name: str | None = None,
                     format: Literal["auto", "short", "long"] = "auto") -> dict:
@@ -1132,7 +1142,7 @@ def _validate_file(path: str, version: str) -> dict:
     return {"dtd_check": "FAILED", "dtd_errors": proc.stderr.strip().splitlines()[:15]}
 
 
-@tool
+@tool(read_only=True)
 def validate_timeline() -> dict:
     """Check the edited timeline: references, gaps/overlaps, frame alignment, and
     Apple's FCPXML DTD (when Final Cut Pro is installed)."""
@@ -1146,7 +1156,7 @@ def validate_timeline() -> dict:
     return out
 
 
-@tool
+@tool(read_only=True)
 def preview_frame(time: str, width: int = 640) -> Image:
     """Image of the storyline's main clip at a time (ignores titles/effects/B-roll),
     for checking what's on screen at a cut."""
@@ -1162,7 +1172,7 @@ def preview_frame(time: str, width: int = 640) -> Image:
     return Image(path=out)
 
 
-@tool
+@tool(destructive=True)
 def render_preview(output_path: str | None = None, height: int = 360,
                    start: float | None = None, end: float | None = None) -> dict:
     """Render a quick low-res MP4 of the primary storyline (straight cuts, no effects,
@@ -1207,7 +1217,7 @@ def _default_out(tl: Timeline, project_name: str) -> str:
     return os.path.join(WORK_DIR, f"{_safe(project_name)} {_dt.datetime.now():%Y-%m-%d %H%M%S}.fcpxml")
 
 
-@tool
+@tool(destructive=True)
 def save_timeline(output_path: str | None = None, project_name: str | None = None) -> dict:
     """Save the edited timeline to a new .fcpxml (or .fcpxmld) without importing it.
     The project is renamed (default: "<name> (Claude edit)") so it won't clash."""
@@ -1217,7 +1227,7 @@ def save_timeline(output_path: str | None = None, project_name: str | None = Non
     return {"saved": out, "project_name": name, **_validate_file(out, tl.version)}
 
 
-@tool
+@tool(destructive=True)
 def send_to_final_cut(project_name: str | None = None, output_path: str | None = None) -> dict:
     """Save the edited timeline as a new project and import it into Final Cut Pro.
     The original project is untouched; the new one appears in the same event."""
